@@ -19,6 +19,11 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [passwordDialog, setPasswordDialog] = useState(null);
   const [hasVerifiedPassword, setHasVerifiedPassword] = useState(false);
+  const [formValues, setFormValues] = useState({});
+  const [overlays, setOverlays] = useState({});
+  const [tool, setTool] = useState('select');
+  const [overlayText, setOverlayText] = useState('Tekst');
+  const [overlaySize, setOverlaySize] = useState(12);
 
   const activePage = pages[pageNumber - 1];
   const activeSource = useMemo(() => activePage?.blank ? null : sources.get(activePage?.sourceId), [activePage, sources]);
@@ -44,6 +49,8 @@ export default function App() {
       setSources(newSources);
       if (mode === 'replace') {
         setPages(additions);
+        setFormValues({});
+        setOverlays({});
       } else if (mode === 'insert') {
         const insertAt = pageNumber - 1;
         setPages((current) => [...current.slice(0, insertAt), ...additions, ...current.slice(insertAt)]);
@@ -107,11 +114,42 @@ export default function App() {
     setPageNumber((current) => current === from + 1 ? to + 1 : current > from + 1 && current <= to + 1 ? current - 1 : current < from + 1 && current >= to + 1 ? current + 1 : current);
   }
 
+  function changeFormValue(key, value) {
+    setFormValues((current) => ({ ...current, [key]: value }));
+  }
+
+  function addOverlay(pageId, overlay) {
+    setOverlays((current) => ({ ...current, [pageId]: [...(current[pageId] || []), overlay] }));
+  }
+
+  function changeOverlay(pageId, overlayId, text) {
+    setOverlays((current) => ({
+      ...current,
+      [pageId]: text === null
+        ? (current[pageId] || []).filter((overlay) => overlay.id !== overlayId)
+        : (current[pageId] || []).map((overlay) => overlay.id === overlayId ? { ...overlay, text } : overlay),
+    }));
+  }
+
+  function moveOverlay(pageId, overlayId, x, y) {
+    setOverlays((current) => ({
+      ...current,
+      [pageId]: (current[pageId] || []).map((overlay) => overlay.id === overlayId ? { ...overlay, x, y } : overlay),
+    }));
+  }
+
+  function resizeOverlay(pageId, overlayId, width, height) {
+    setOverlays((current) => ({
+      ...current,
+      [pageId]: (current[pageId] || []).map((overlay) => overlay.id === overlayId ? { ...overlay, width, height } : overlay),
+    }));
+  }
+
   async function savePdf(password = '') {
     setExporting(true);
     setError('');
     try {
-      const bytes = await exportPdf(pages, sources, password);
+      const bytes = await exportPdf(pages, sources, password, formValues, overlays);
       const blob = new Blob([bytes], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -157,7 +195,7 @@ export default function App() {
         exporting={exporting}
         dark={dark}
         onToggleTheme={() => setDark((value) => !value)}
-        onBack={() => { setPages([]); setSources(new Map()); setFilename(''); setError(''); setHasVerifiedPassword(false); }}
+        onBack={() => { setPages([]); setSources(new Map()); setFilename(''); setError(''); setHasVerifiedPassword(false); setFormValues({}); setOverlays({}); }}
       />
       <div className="editor-body">
         {sidebarOpen && <ThumbnailSidebar pages={pages} sources={sources} pageNumber={pageNumber} onSelect={goToPage} onDelete={deletePage} onMove={movePage} onAddBlank={addBlankPage} />}
@@ -167,9 +205,34 @@ export default function App() {
             <span className="workspace-separator" />
             <FileText size={15} />
             <span>Podgląd dokumentu</span>
+            <span className="workspace-separator" />
+            <button type="button" className={`edit-tool ${tool === 'select' ? 'active' : ''}`} onClick={() => setTool('select')}>Wybierz</button>
+            <button type="button" className={`edit-tool ${tool === 'text' ? 'active' : ''}`} onClick={() => setTool('text')}>Tekst</button>
+            <button type="button" className={`edit-tool ${tool === 'x' ? 'active' : ''}`} onClick={() => setTool('x')}>Znak X</button>
+            {tool === 'text' && <input className="overlay-text-input" aria-label="Tekst do wstawienia" value={overlayText} onChange={(event) => setOverlayText(event.target.value)} />}
+            {tool !== 'select' && <label className="overlay-size-control">Rozmiar
+              <select aria-label="Rozmiar tekstu lub znaku X" value={overlaySize} onChange={(event) => setOverlaySize(Number(event.target.value))}>
+                {[10, 12, 16, 20, 24, 32].map((size) => <option key={size} value={size}>{size}</option>)}
+              </select>
+            </label>}
           </div>
           <div className="viewer-area">
-            {activePage && <DocumentViewer page={activePage} sourceBytes={activeSource} zoom={zoom} pageNumber={pageNumber} />}
+            {activePage && <DocumentViewer
+              page={activePage}
+              sourceBytes={activeSource}
+              zoom={zoom}
+              pageNumber={pageNumber}
+              formValues={formValues}
+              onFormChange={changeFormValue}
+              overlays={overlays}
+              tool={tool}
+              overlayText={overlayText}
+              overlaySize={overlaySize}
+              onAddOverlay={addOverlay}
+              onOverlayChange={changeOverlay}
+              onOverlayMove={moveOverlay}
+              onOverlayResize={resizeOverlay}
+            />}
           </div>
           {error && <div className="toast-error" role="alert">{error}<button onClick={() => setError('')} aria-label="Zamknij komunikat">×</button></div>}
           <footer className="status-bar"><span>{pages.length} {pages.length === 1 ? 'strona' : pages.length >= 2 && pages.length <= 4 ? 'strony' : 'stron'}</span><span>{zoom}% powiększenia</span></footer>

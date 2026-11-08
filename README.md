@@ -20,6 +20,7 @@ Open the local URL printed by Vite (usually `http://localhost:5173`). Create a p
 
 - Open PDF files using the file picker or drag and drop.
 - Preview page thumbnails and navigate pages with previous/next, direct page selection, and zoom controls.
+- Fill interactive text, checkbox, radio, and selection fields in PDF forms; supported fields remain interactive in the exported PDF. For non-interactive PDFs, place text that can be moved and resized or an X mark on the page; these edits are included in the exported PDF.
 - Reorder pages by dragging thumbnails and remove individual pages.
 - Add blank pages or insert pages from another PDF before the currently selected page.
 - Append additional PDFs to merge them with the current document.
