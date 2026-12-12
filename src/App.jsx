@@ -1,256 +1,424 @@
-import { useMemo, useState } from 'react';
-import { FileText, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import DocumentViewer from './components/DocumentViewer.jsx';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from 'lucide-react';
+import PdfViewer, { EditorTool } from './viewer/PdfViewer.jsx';
+import { openPdf, pdfjsLib } from './viewer/pdfjs.js';
+import { printDocument } from './viewer/print.js';
 import ThumbnailSidebar from './components/ThumbnailSidebar.jsx';
 import Toolbar from './components/Toolbar.jsx';
 import UploadScreen from './components/UploadScreen.jsx';
 import PasswordDialog from './components/PasswordDialog.jsx';
-import { exportPdf, inspectPdf, PdfPasswordError } from './pdf.js';
+import { deletePage, documentPages, insertPages, movePage } from './engine/pages.js';
+import { assemblePages, blankPdf, decryptPdf, encryptPdf, getQpdf, PdfPasswordError } from './engine/qpdf.js';
+import { desktop, downloadBytes, isPdfFile } from './desktop.js';
+
+const { AnnotationEditorParamsType } = pdfjsLib;
+const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
+
+/** Zamyka dokument PDF.js (w v6 przez loadingTask). */
+const closePdf = (pdf) => pdf?.loadingTask?.destroy().catch(() => undefined);
+const isPasswordError = (error) => error?.name === 'PasswordException';
+const message = (error) => (error instanceof Error ? error.message : String(error));
+
+/** Otwiera bajty przez PDF.js; przy haśle zwraca { needsPassword } zamiast rzucać. */
+async function loadPdf(bytes, password) {
+  try {
+    return { pdf: await openPdf(bytes, password).promise };
+  } catch (error) {
+    if (isPasswordError(error)) {
+      return { needsPassword: true, incorrect: error.code === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD };
+    }
+    throw error;
+  }
+}
 
 export default function App() {
-  const [sources, setSources] = useState(() => new Map());
-  const [pages, setPages] = useState([]);
-  const [filename, setFilename] = useState('');
+  /**
+   * doc: bieżący dokument.
+   *  bytes        – bajty, z których otwarto `pdf` (zmiany formularza są w pdf.annotationStorage),
+   *  encryptedWith – hasło, którym te bajty są zaszyfrowane (null = bez szyfrowania),
+   *  savePassword – hasło dla zapisywanego pliku (null = bez hasła); domyślnie takie jak przy otwarciu.
+   */
+  const [doc, setDoc] = useState(null);
+  const [dirty, setDirty] = useState(false);
   const [pageNumber, setPageNumber] = useState(1);
-  const [zoom, setZoom] = useState(100);
-  const [dark, setDark] = useState(false);
+  const [scale, setScale] = useState(1);
+  const [tool, setTool] = useState(EditorTool.NONE);
+  const [toolColor, setToolColor] = useState('#1a1a1a');
+  const [toolSize, setToolSize] = useState(12);
+  const [dark, setDark] = useState(() => localStorage.getItem('pdf-theme') === 'dark');
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [exporting, setExporting] = useState(false);
   const [passwordDialog, setPasswordDialog] = useState(null);
-  const [hasVerifiedPassword, setHasVerifiedPassword] = useState(false);
-  const [formValues, setFormValues] = useState({});
-  const [overlays, setOverlays] = useState({});
-  const [tool, setTool] = useState('select');
-  const [overlayText, setOverlayText] = useState('Tekst');
-  const [overlaySize, setOverlaySize] = useState(12);
+  const [search, setSearch] = useState(null);
+  const [defaultApp, setDefaultApp] = useState(null);
+  const viewerRef = useRef(null);
+  const docRef = useRef(null);
+  const dirtyRef = useRef(false);
+  docRef.current = doc;
+  dirtyRef.current = dirty;
 
-  const activePage = pages[pageNumber - 1];
-  const activeSource = useMemo(() => activePage?.blank ? null : sources.get(activePage?.sourceId), [activePage, sources]);
+  useEffect(() => { localStorage.setItem('pdf-theme', dark ? 'dark' : 'light'); }, [dark]);
 
-  function goToPage(value) {
-    if (Number.isFinite(value)) setPageNumber(Math.min(Math.max(1, value), pages.length));
-  }
+  const markDirty = useCallback((value) => {
+    setDirty(value);
+    desktop?.setDirty(value);
+  }, []);
 
-  async function continueLoading(files, mode, startIndex = 0, additions = [], newSources = new Map(sources), password = '') {
-    let currentIndex = startIndex;
-    let verifiedPassword = false;
+  /** Ustawia nowy dokument; poprzedni jest zamykany. */
+  const showDocument = useCallback((next, { keepDirty = false, page = 1 } = {}) => {
+    const previous = docRef.current;
+    next.pdf.annotationStorage.onSetModified = () => markDirty(true);
+    setDoc(next);
+    setPageNumber(Math.min(page, next.pdf.numPages));
+    setTool(EditorTool.NONE);
+    markDirty(keepDirty);
+    setError('');
+    desktop?.setTitle(next.name);
+    if (previous && previous.pdf !== next.pdf) window.setTimeout(() => closePdf(previous.pdf), 0);
+  }, [markDirty]);
+
+  const openBytes = useCallback(async (bytes, name, path = null, password = '', confirmed = false) => {
+    if (!confirmed && dirtyRef.current && !(await confirmDiscard())) return;
     try {
-      for (let index = startIndex; index < files.length; index += 1) {
-        currentIndex = index;
-        const file = files[index];
-        const inspected = await inspectPdf(file, index === startIndex ? password : '');
-        const sourceId = crypto.randomUUID();
-        newSources.set(sourceId, inspected.bytes);
-        additions.push(...inspected.pages.map((page) => ({ ...page, sourceId })));
-        verifiedPassword ||= inspected.wasPasswordProvided;
-      }
-
-      setSources(newSources);
-      if (mode === 'replace') {
-        setPages(additions);
-        setFormValues({});
-        setOverlays({});
-      } else if (mode === 'insert') {
-        const insertAt = pageNumber - 1;
-        setPages((current) => [...current.slice(0, insertAt), ...additions, ...current.slice(insertAt)]);
-      } else {
-        setPages((current) => [...current, ...additions]);
-      }
-      setFilename(mode === 'replace' ? files[0].name : (current) => current);
-      setPageNumber(mode === 'replace' ? 1 : mode === 'insert' ? pageNumber : pages.length + 1);
-      setHasVerifiedPassword((current) => mode === 'replace' ? verifiedPassword : current || verifiedPassword);
-      setPasswordDialog(null);
-      setError('');
-    } catch (loadError) {
-      if (loadError instanceof PdfPasswordError) {
+      const result = await loadPdf(bytes, password);
+      if (result.needsPassword) {
         setPasswordDialog({
           mode: 'open',
-          pendingMode: mode,
-          files,
-          fileIndex: currentIndex,
-          additions,
-          newSources,
-          error: loadError.incorrect ? 'Nieprawidłowe hasło. Spróbuj ponownie.' : '',
+          error: result.incorrect ? 'Nieprawidłowe hasło. Spróbuj ponownie.' : '',
+          submit: (value) => openBytes(bytes, name, path, value, true),
         });
         return;
       }
-      console.error('Nie udało się otworzyć pliku PDF:', loadError);
       setPasswordDialog(null);
+      const encryptedWith = password || null;
+      showDocument({ pdf: result.pdf, bytes, name, path, encryptedWith, savePassword: encryptedWith });
+    } catch (openError) {
+      console.error('Nie udało się otworzyć pliku PDF:', openError);
       setError('Nie udało się otworzyć pliku. Sprawdź, czy jest poprawnym i nieuszkodzonym PDF-em.');
     }
-  }
+  }, [showDocument]);
 
-  async function addFiles(fileList, mode = 'replace') {
-    const files = Array.from(fileList || []).filter((file) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
-    if (!files.length) {
+  async function openFiles(fileList) {
+    const file = Array.from(fileList || []).find(isPdfFile);
+    if (!file) {
       setError('Wybierz prawidłowy plik PDF.');
       return;
     }
-    setError('');
-    if (mode === 'replace') setHasVerifiedPassword(false);
-    await continueLoading(files, mode, 0, [], mode === 'replace' ? new Map() : new Map(sources));
+    await openBytes(new Uint8Array(await file.arrayBuffer()), file.name, desktop?.pathForFile(file) || null);
   }
 
-  function addBlankPage() {
-    const blank = { id: crypto.randomUUID(), blank: true, width: 612, height: 792 };
-    setPages((current) => [...current, blank]);
-    setPageNumber(pages.length + 1);
+  async function openDialog() {
+    if (!desktop) {
+      document.getElementById('hidden-open-input')?.click();
+      return;
+    }
+    const file = await desktop.openDialog();
+    if (file) await openBytes(file.bytes, file.name, file.path);
   }
 
-  function deletePage(index) {
-    setPages((current) => current.filter((_, pageIndex) => pageIndex !== index));
-    setPageNumber((current) => Math.min(current > index + 1 ? current - 1 : current, Math.max(1, pages.length - 1)));
+  /** Bieżące bajty z wartościami formularza i adnotacjami zapisanymi do pliku (jak „Zapisz” w Firefoksie). */
+  async function currentBytes() {
+    const { pdf, bytes } = docRef.current;
+    viewerRef.current?.commitActiveField();
+    // Zatwierdzenie pola uruchamia w piaskownicy formatowanie i przeliczenia; dajemy im chwilę.
+    await new Promise((resolve) => window.setTimeout(resolve, 60));
+    if (pdf.annotationStorage.size === 0) return bytes;
+    return pdf.saveDocument();
   }
 
-  function movePage(from, to) {
-    if (from === to) return;
-    setPages((current) => {
-      const updated = [...current];
-      const [moved] = updated.splice(from, 1);
-      updated.splice(to, 0, moved);
-      return updated;
-    });
-    setPageNumber((current) => current === from + 1 ? to + 1 : current > from + 1 && current <= to + 1 ? current - 1 : current < from + 1 && current >= to + 1 ? current + 1 : current);
+  /** Bajty do zapisu na dysk: z wybranym hasłem (albo bez). */
+  async function bytesForSaving() {
+    const current = docRef.current;
+    await viewerRef.current?.willSave();
+    let bytes = await currentBytes();
+    if (current.encryptedWith && current.encryptedWith === current.savePassword) return bytes;
+    const qpdf = await getQpdf();
+    if (current.encryptedWith) bytes = await decryptPdf(qpdf, bytes, current.encryptedWith);
+    if (current.savePassword) bytes = await encryptPdf(qpdf, bytes, current.savePassword);
+    return bytes;
   }
 
-  function changeFormValue(key, value) {
-    setFormValues((current) => ({ ...current, [key]: value }));
-  }
-
-  function addOverlay(pageId, overlay) {
-    setOverlays((current) => ({ ...current, [pageId]: [...(current[pageId] || []), overlay] }));
-  }
-
-  function changeOverlay(pageId, overlayId, text) {
-    setOverlays((current) => ({
-      ...current,
-      [pageId]: text === null
-        ? (current[pageId] || []).filter((overlay) => overlay.id !== overlayId)
-        : (current[pageId] || []).map((overlay) => overlay.id === overlayId ? { ...overlay, text } : overlay),
-    }));
-  }
-
-  function moveOverlay(pageId, overlayId, x, y) {
-    setOverlays((current) => ({
-      ...current,
-      [pageId]: (current[pageId] || []).map((overlay) => overlay.id === overlayId ? { ...overlay, x, y } : overlay),
-    }));
-  }
-
-  function resizeOverlay(pageId, overlayId, width, height) {
-    setOverlays((current) => ({
-      ...current,
-      [pageId]: (current[pageId] || []).map((overlay) => overlay.id === overlayId ? { ...overlay, width, height } : overlay),
-    }));
-  }
-
-  async function savePdf(password = '') {
-    setExporting(true);
+  async function save(asNew = false) {
+    const current = docRef.current;
+    if (!current || busy) return false;
+    setBusy('Zapisywanie…');
     setError('');
     try {
-      const bytes = await exportPdf(pages, sources, password, formValues, overlays);
-      const blob = new Blob([bytes], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${filename.replace(/\.pdf$/i, '') || 'dokument'}-edytowany.pdf`;
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const bytes = await bytesForSaving();
+      if (desktop) {
+        const target = asNew || !current.path ? await desktop.saveAsDialog(current.name, bytes) : (await desktop.saveFile(current.path, bytes), current.path);
+        if (!target) return false;
+        const name = target.split(/[\\/]/).pop();
+        setDoc((value) => (value ? { ...value, path: target, name } : value));
+        desktop.setTitle(name);
+      } else {
+        downloadBytes(bytes, current.name);
+      }
+      await viewerRef.current?.didSave();
+      markDirty(false);
+      return true;
     } catch (saveError) {
       console.error('Nie udało się zapisać pliku PDF:', saveError);
-      const details = saveError instanceof Error ? saveError.message : String(saveError);
-      setError(/encrypted|encryption|szyfrowan/i.test(details)
-        ? 'Nie można wyeksportować dokumentu, ponieważ jeden z plików PDF jest zaszyfrowany lub chroniony hasłem. Usuń ochronę pliku i spróbuj ponownie.'
-        : 'Nie udało się wygenerować pliku PDF. Sprawdź, czy dokumenty nie są uszkodzone i spróbuj ponownie.');
+      setError(`Nie udało się zapisać pliku: ${message(saveError)}`);
+      return false;
     } finally {
-      setExporting(false);
+      setBusy('');
     }
   }
 
-  if (!pages.length) {
-    return <div className={dark ? 'app-shell dark' : 'app-shell'}><UploadScreen onFiles={(files) => addFiles(files)} error={error} />
-      {passwordDialog && <PasswordDialog mode={passwordDialog.mode} error={passwordDialog.error} onCancel={() => setPasswordDialog(null)} onSubmit={(password) => continueLoading(passwordDialog.files, passwordDialog.mode === 'open' ? passwordDialog.pendingMode || 'replace' : 'replace', passwordDialog.fileIndex || 0, passwordDialog.additions || [], passwordDialog.newSources || new Map(), password)} />}
+  async function confirmDiscard() {
+    if (!desktop) return window.confirm('Dokument ma niezapisane zmiany. Odrzucić je?');
+    const answer = await desktop.confirmUnsaved(docRef.current?.name || 'dokument');
+    if (answer === 'save') return save(false);
+    return answer === 'discard';
+  }
+
+  /** Zmienia układ stron (qpdf) z zachowaniem pól formularza, ich skryptów i wpisanych wartości. */
+  async function relayout(buildPages, extraFiles = {}, extraPasswords = {}, nextPage = pageNumber) {
+    const current = docRef.current;
+    setBusy('Przebudowa dokumentu…');
+    setError('');
+    try {
+      const base = await currentBytes();
+      const pages = buildPages(documentPages(current.pdf.numPages));
+      const qpdf = await getQpdf();
+      const passwords = { ...(current.encryptedWith ? { 'current.pdf': current.encryptedWith } : {}), ...extraPasswords };
+      const bytes = await assemblePages(qpdf, { 'current.pdf': base, ...extraFiles }, pages, passwords);
+      const { pdf } = await loadPdf(bytes);
+      // Wynik qpdf nie jest zaszyfrowany; hasło zostanie nałożone przy zapisie (savePassword bez zmian).
+      showDocument({ ...current, pdf, bytes, encryptedWith: null }, { keepDirty: true, page: nextPage });
+      markDirty(true);
+    } catch (layoutError) {
+      if (layoutError instanceof PdfPasswordError) throw layoutError;
+      console.error('Nie udało się zmienić układu stron:', layoutError);
+      setError(`Nie udało się zmienić układu stron: ${message(layoutError)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function addBlankPage() {
+    const page = await docRef.current.pdf.getPage(pageNumber);
+    const [x1, y1, x2, y2] = page.view;
+    const blank = await blankPdf(x2 - x1, y2 - y1);
+    await relayout((pages) => insertPages(pages, pageNumber, [{ file: 'blank.pdf', page: 1 }]), { 'blank.pdf': blank }, {}, pageNumber + 1);
+  }
+
+  async function insertPdfFile(file, password = '') {
+    const bytes = file instanceof Blob ? new Uint8Array(await file.arrayBuffer()) : file.bytes;
+    const result = await loadPdf(bytes, password);
+    if (result.needsPassword) {
+      setPasswordDialog({
+        mode: 'open',
+        error: result.incorrect ? 'Nieprawidłowe hasło. Spróbuj ponownie.' : '',
+        submit: (value) => { setPasswordDialog(null); void insertPdfFile({ bytes }, value); },
+      });
+      return;
+    }
+    const count = result.pdf.numPages;
+    await closePdf(result.pdf);
+    const inserted = documentPages(count, 'insert.pdf');
+    await relayout((pages) => insertPages(pages, pageNumber, inserted), { 'insert.pdf': bytes }, password ? { 'insert.pdf': password } : {}, pageNumber + 1);
+  }
+
+  async function chooseInsertFile() {
+    if (desktop) {
+      const file = await desktop.openDialog();
+      if (file) await insertPdfFile(file);
+    } else {
+      document.getElementById('hidden-insert-input')?.click();
+    }
+  }
+
+  async function print() {
+    if (!docRef.current) return;
+    setBusy('Przygotowanie wydruku…');
+    try {
+      viewerRef.current?.commitActiveField();
+      await viewerRef.current?.willPrint();
+      await printDocument(docRef.current.pdf);
+      await viewerRef.current?.didPrint();
+    } catch (printError) {
+      setError(`Nie udało się wydrukować: ${message(printError)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  function zoom(direction) {
+    const currentScale = viewerRef.current?.scale ?? scale;
+    const next = direction > 0
+      ? ZOOM_STEPS.find((step) => step > currentScale + 0.001) ?? ZOOM_STEPS.at(-1)
+      : [...ZOOM_STEPS].reverse().find((step) => step < currentScale - 0.001) ?? ZOOM_STEPS[0];
+    viewerRef.current?.setScale(next);
+  }
+
+  function chooseTool(mode) {
+    setTool(mode);
+    viewerRef.current?.setEditorMode(mode);
+  }
+
+  useEffect(() => {
+    if (tool === EditorTool.TEXT) {
+      viewerRef.current?.setEditorParam(AnnotationEditorParamsType.FREETEXT_SIZE, toolSize);
+      viewerRef.current?.setEditorParam(AnnotationEditorParamsType.FREETEXT_COLOR, toolColor);
+    } else if (tool === EditorTool.DRAW) {
+      viewerRef.current?.setEditorParam(AnnotationEditorParamsType.INK_THICKNESS, toolSize);
+      viewerRef.current?.setEditorParam(AnnotationEditorParamsType.INK_COLOR, toolColor);
+    }
+  }, [tool, toolColor, toolSize]);
+
+  // Komendy z menu aplikacji desktopowej i skróty klawiszowe w przeglądarce.
+  const commands = useRef({});
+  commands.current = {
+    open: openDialog,
+    save: () => save(false),
+    saveAs: () => save(true),
+    print,
+    find: () => setSearch((value) => value ?? ''),
+    zoomIn: () => zoom(1),
+    zoomOut: () => zoom(-1),
+    fit: () => viewerRef.current?.setScale('page-width'),
+  };
+
+  useEffect(() => {
+    if (!desktop) return undefined;
+    const offOpen = desktop.onOpenFile((file) => openBytes(file.bytes, file.name, file.path));
+    const offMenu = desktop.onCommand((name) => {
+      if (name !== 'open' && !docRef.current) return;
+      void commands.current[name]?.();
+    });
+    const offSave = desktop.onSaveRequest(() => save(false));
+    desktop.ready();
+    desktop.defaultAppStatus().then(setDefaultApp).catch(() => undefined);
+    return () => { offOpen(); offMenu(); offSave(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (desktop) return undefined;
+    const onKey = (event) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      const map = { o: 'open', s: event.shiftKey ? 'saveAs' : 'save', p: 'print', f: 'find', '+': 'zoomIn', '=': 'zoomIn', '-': 'zoomOut' };
+      const name = map[key];
+      if (!name || (name !== 'open' && !docRef.current)) return;
+      event.preventDefault();
+      void commands.current[name]();
+    };
+    const beforeUnload = (event) => { if (dirtyRef.current) event.preventDefault(); };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('beforeunload', beforeUnload); };
+  }, []);
+
+  const passwordDialogElement = passwordDialog && <PasswordDialog
+    mode={passwordDialog.mode}
+    error={passwordDialog.error}
+    hasPassword={Boolean(doc?.savePassword)}
+    onCancel={() => setPasswordDialog(null)}
+    onRemove={() => { setDoc((value) => ({ ...value, savePassword: null })); markDirty(true); setPasswordDialog(null); }}
+    onSubmit={(password) => passwordDialog.submit(password)}
+  />;
+
+  const hiddenInputs = <>
+    <input id="hidden-open-input" type="file" accept="application/pdf,.pdf" hidden onChange={(event) => { void openFiles(event.target.files); event.target.value = ''; }} />
+    <input id="hidden-insert-input" type="file" accept="application/pdf,.pdf" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void insertPdfFile(file); event.target.value = ''; }} />
+  </>;
+
+  const defaultAppBanner = desktop && defaultApp && !defaultApp.isDefault && defaultApp.canSet && (
+    <div className="default-app-banner">
+      <ShieldCheck size={15} /> PDF Studio nie jest domyślną aplikacją do plików PDF.
+      <button type="button" className="button button-quiet" onClick={async () => setDefaultApp(await desktop.makeDefault())}>Ustaw jako domyślną</button>
+    </div>
+  );
+
+  if (!doc) {
+    return <div className={dark ? 'app-shell dark' : 'app-shell'} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void openFiles(event.dataTransfer.files); }}>
+      <UploadScreen onFiles={openFiles} onOpenDialog={desktop ? openDialog : null} error={error} defaultApp={defaultAppBanner} />
+      {hiddenInputs}
+      {passwordDialogElement}
     </div>;
   }
 
+  const isXfa = Boolean(doc.pdf.isPureXfa);
+  const passwordLabel = doc.savePassword ? 'Hasło: włączone' : 'Ustaw hasło';
+
   return (
-    <div className={`app-shell editor-shell ${dark ? 'dark' : ''}`}>
+    <div className={`app-shell editor-shell ${dark ? 'dark' : ''}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void openFiles(event.dataTransfer.files); }}>
       <Toolbar
-        filename={filename}
-        pageCount={pages.length}
+        filename={doc.name}
+        dirty={dirty}
+        pageCount={doc.pdf.numPages}
         pageNumber={pageNumber}
-        onPageChange={goToPage}
-        zoom={zoom}
-        onZoomChange={setZoom}
+        onPageChange={(value) => { if (Number.isFinite(value)) viewerRef.current?.goToPage(value); }}
+        scale={scale}
+        onZoom={zoom}
+        onFit={() => viewerRef.current?.setScale('page-width')}
+        tool={tool}
+        onTool={chooseTool}
+        toolColor={toolColor}
+        onToolColor={setToolColor}
+        toolSize={toolSize}
+        onToolSize={setToolSize}
+        busy={Boolean(busy)}
+        canSaveInPlace={Boolean(desktop && doc.path)}
+        onOpen={openDialog}
+        onSave={() => save(false)}
+        onSaveAs={() => save(true)}
+        onPrint={print}
+        onProtect={() => setPasswordDialog({
+          mode: 'protect',
+          submit: (password) => { setDoc((value) => ({ ...value, savePassword: password })); markDirty(true); setPasswordDialog(null); },
+        })}
+        passwordLabel={passwordLabel}
+        onSearch={commands.current.find}
+        onInsertPdf={chooseInsertFile}
         onAddBlank={addBlankPage}
-        onAddPdf={(files) => addFiles(files, 'insert')}
-        onMerge={(files) => addFiles(files, 'append')}
-        onExport={savePdf}
-        onProtect={() => setPasswordDialog({ mode: 'protect' })}
-        hasVerifiedPassword={hasVerifiedPassword}
-        exporting={exporting}
+        isXfa={isXfa}
         dark={dark}
         onToggleTheme={() => setDark((value) => !value)}
-        onBack={() => { setPages([]); setSources(new Map()); setFilename(''); setError(''); setHasVerifiedPassword(false); setFormValues({}); setOverlays({}); }}
       />
       <div className="editor-body">
-        {sidebarOpen && <ThumbnailSidebar pages={pages} sources={sources} pageNumber={pageNumber} onSelect={goToPage} onDelete={deletePage} onMove={movePage} onAddBlank={addBlankPage} />}
+        {sidebarOpen && <ThumbnailSidebar
+          pdfDocument={doc.pdf}
+          pageCount={doc.pdf.numPages}
+          pageNumber={pageNumber}
+          editable={!isXfa && !busy}
+          onSelect={(number) => viewerRef.current?.goToPage(number)}
+          onDelete={(number) => relayout((pages) => deletePage(pages, number - 1), {}, {}, Math.max(1, Math.min(pageNumber, doc.pdf.numPages - 1)))}
+          onMove={(from, to) => relayout((pages) => movePage(pages, from - 1, to - 1), {}, {}, to)}
+        />}
         <section className="workspace">
           <div className="workspace-bar">
             <button className="icon-button" onClick={() => setSidebarOpen((value) => !value)} title={sidebarOpen ? 'Ukryj miniatury' : 'Pokaż miniatury'} aria-label={sidebarOpen ? 'Ukryj miniatury' : 'Pokaż miniatury'}>{sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
             <span className="workspace-separator" />
-            <FileText size={15} />
-            <span>Podgląd dokumentu</span>
-            <span className="workspace-separator" />
-            <button type="button" className={`edit-tool ${tool === 'select' ? 'active' : ''}`} onClick={() => setTool('select')}>Wybierz</button>
-            <button type="button" className={`edit-tool ${tool === 'text' ? 'active' : ''}`} onClick={() => setTool('text')}>Tekst</button>
-            <button type="button" className={`edit-tool ${tool === 'x' ? 'active' : ''}`} onClick={() => setTool('x')}>Znak X</button>
-            {tool === 'text' && <input className="overlay-text-input" aria-label="Tekst do wstawienia" value={overlayText} onChange={(event) => setOverlayText(event.target.value)} />}
-            {tool !== 'select' && <label className="overlay-size-control">Rozmiar
-              <select aria-label="Rozmiar tekstu lub znaku X" value={overlaySize} onChange={(event) => setOverlaySize(Number(event.target.value))}>
-                {[10, 12, 16, 20, 24, 32].map((size) => <option key={size} value={size}>{size}</option>)}
-              </select>
-            </label>}
+            <span>{isXfa ? 'Formularz XFA' : tool === EditorTool.NONE ? 'Wypełnianie formularza' : 'Adnotacje: kliknij na stronie'}</span>
+            {search !== null && <form className="search-bar" onSubmit={(event) => { event.preventDefault(); viewerRef.current?.find(search, { again: true }); }}>
+              <input autoFocus aria-label="Szukaj w dokumencie" placeholder="Szukaj w dokumencie" value={search} onChange={(event) => { setSearch(event.target.value); viewerRef.current?.find(event.target.value); }} onKeyDown={(event) => { if (event.key === 'Escape') { setSearch(null); viewerRef.current?.find(''); } }} />
+              <button type="button" className="icon-button" aria-label="Poprzedni wynik" onClick={() => viewerRef.current?.find(search, { again: true, previous: true })}><ChevronUp size={15} /></button>
+              <button type="submit" className="icon-button" aria-label="Następny wynik"><ChevronDown size={15} /></button>
+              <button type="button" className="icon-button" aria-label="Zamknij wyszukiwanie" onClick={() => { setSearch(null); viewerRef.current?.find(''); }}><X size={15} /></button>
+            </form>}
           </div>
           <div className="viewer-area">
-            {activePage && <DocumentViewer
-              page={activePage}
-              sourceBytes={activeSource}
-              zoom={zoom}
-              pageNumber={pageNumber}
-              formValues={formValues}
-              onFormChange={changeFormValue}
-              overlays={overlays}
-              tool={tool}
-              overlayText={overlayText}
-              overlaySize={overlaySize}
-              onAddOverlay={addOverlay}
-              onOverlayChange={changeOverlay}
-              onOverlayMove={moveOverlay}
-              onOverlayResize={resizeOverlay}
-            />}
+            <PdfViewer
+              ref={viewerRef}
+              pdfDocument={doc.pdf}
+              onPageChange={setPageNumber}
+              onScaleChange={setScale}
+              onEditorModeChange={setTool}
+              onReady={() => viewerRef.current?.goToPage(pageNumber)}
+            />
           </div>
+          {busy && <div className="busy-indicator" role="status">{busy}</div>}
           {error && <div className="toast-error" role="alert">{error}<button onClick={() => setError('')} aria-label="Zamknij komunikat">×</button></div>}
-          <footer className="status-bar"><span>{pages.length} {pages.length === 1 ? 'strona' : pages.length >= 2 && pages.length <= 4 ? 'strony' : 'stron'}</span><span>{zoom}% powiększenia</span></footer>
+          <footer className="status-bar"><span>{doc.pdf.numPages} {doc.pdf.numPages === 1 ? 'strona' : doc.pdf.numPages % 10 >= 2 && doc.pdf.numPages % 10 <= 4 && (doc.pdf.numPages % 100 < 10 || doc.pdf.numPages % 100 >= 20) ? 'strony' : 'stron'}</span>{defaultAppBanner}<span>{dirty ? 'Niezapisane zmiany' : 'Zapisano'}</span></footer>
         </section>
       </div>
-      {passwordDialog && <PasswordDialog
-        mode={passwordDialog.mode}
-        error={passwordDialog.error}
-        onCancel={() => setPasswordDialog(null)}
-        onSubmit={(password) => {
-          if (passwordDialog.mode === 'protect') {
-            setPasswordDialog(null);
-            savePdf(password);
-          } else {
-            continueLoading(passwordDialog.files, passwordDialog.pendingMode || 'replace', passwordDialog.fileIndex || 0, passwordDialog.additions || [], passwordDialog.newSources || new Map(sources), password);
-          }
-        }}
-      />}
+      {hiddenInputs}
+      {passwordDialogElement}
     </div>
   );
 }
