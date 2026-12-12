@@ -1,6 +1,6 @@
 import { FileUp, Files, Layers3, ShieldCheck } from 'lucide-react';
 
-export default function UploadScreen({ onFiles, error }) {
+export default function UploadScreen({ onFiles, onOpenDialog, error, defaultApp }) {
   function handleDrop(event) {
     event.preventDefault();
     onFiles(event.dataTransfer.files);
@@ -18,21 +18,24 @@ export default function UploadScreen({ onFiles, error }) {
       <section className="upload-content">
         <div className="eyebrow">PROSTO. BEZPIECZNIE. W TWOJEJ PRZEGLĄDARCE.</div>
         <h1>Wszystko, czego potrzebujesz<br />do pracy z <span>PDF-ami.</span></h1>
-        <p className="upload-lede">Przeglądaj, porządkuj i łącz dokumenty w jednym miejscu.</p>
+        <p className="upload-lede">Wypełniaj formularze (z obliczeniami i skryptami), podpisuj, porządkuj strony i chroń pliki hasłem.</p>
         <div className="drop-zone" onDragOver={(event) => event.preventDefault()} onDrop={handleDrop}>
           <div className="upload-icon"><FileUp size={26} /></div>
           <h2>Upuść plik PDF tutaj</h2>
           <p>albo wybierz dokument z urządzenia</p>
-          <label className="button button-primary upload-button">
-            <FileUp size={17} /> Wybierz plik
-            <input type="file" accept="application/pdf,.pdf" onChange={(event) => onFiles(event.target.files)} />
-          </label>
+          {onOpenDialog
+            ? <button type="button" className="button button-primary upload-button" onClick={onOpenDialog}><FileUp size={17} /> Wybierz plik</button>
+            : <label className="button button-primary upload-button">
+              <FileUp size={17} /> Wybierz plik
+              <input type="file" accept="application/pdf,.pdf" onChange={(event) => onFiles(event.target.files)} />
+            </label>}
           {error && <p className="error-message" role="alert">{error}</p>}
           <span className="file-hint">Obsługiwane pliki: PDF</span>
         </div>
+        {defaultApp}
         <div className="feature-row">
           <span><Files size={17} /> Łączenie i organizacja</span>
-          <span><Layers3 size={17} /> Intuicyjna edycja stron</span>
+          <span><Layers3 size={17} /> Interaktywne formularze</span>
           <span><ShieldCheck size={17} /> 100% prywatności</span>
         </div>
       </section>

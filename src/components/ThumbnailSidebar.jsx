@@ -1,66 +1,72 @@
-import { FilePlus2, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { GripVertical, Trash2 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { renderPdfPage } from '../pdf.js';
 
-function Thumbnail({ page, index, sources, selected, onSelect, onDelete, onDragStart, onDrop }) {
+function Thumbnail({ pdfDocument, number, selected, onSelect, onDelete, onDragStart, onDrop, canDelete }) {
   const canvasRef = useRef(null);
+  const itemRef = useRef(null);
 
   useEffect(() => {
-    let active = true;
-    if (!page.blank) {
-      renderPdfPage(sources.get(page.sourceId), page.sourcePage, 0.19)
-        .then((canvas) => {
-          if (active && canvasRef.current) {
-            const context = canvasRef.current.getContext('2d');
-            canvasRef.current.width = canvas.width;
-            canvasRef.current.height = canvas.height;
-            context?.drawImage(canvas, 0, 0);
-          }
-        })
-        .catch((error) => console.error('Nie udało się wyrenderować miniatury PDF:', error));
-    }
-    return () => { active = false; };
-  }, [page, sources]);
+    let cancelled = false;
+    let task;
+    // Renderujemy dopiero, gdy miniatura jest widoczna (długie dokumenty).
+    const observer = new IntersectionObserver(async ([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      try {
+        const page = await pdfDocument.getPage(number);
+        if (cancelled) return;
+        const viewport = page.getViewport({ scale: 150 / page.getViewport({ scale: 1 }).width });
+        const canvas = canvasRef.current;
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        task = page.render({ canvas, viewport });
+        await task.promise;
+      } catch (error) {
+        if (!cancelled && error?.name !== 'RenderingCancelledException') console.error('Miniatura:', error);
+      }
+    }, { rootMargin: '200px' });
+    observer.observe(itemRef.current);
+    return () => { cancelled = true; observer.disconnect(); task?.cancel(); };
+  }, [pdfDocument, number]);
 
   return (
-    <div className={`thumbnail-item ${selected ? 'selected' : ''}`} draggable onDragStart={() => onDragStart(index)} onDragOver={(event) => event.preventDefault()} onDrop={() => onDrop(index)}>
-      <button className="thumbnail-card" onClick={() => onSelect(index)} aria-label={`Przejdź do strony ${index + 1}`}>
+    <div ref={itemRef} className={`thumbnail-item ${selected ? 'selected' : ''}`} draggable onDragStart={() => onDragStart(number)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); onDrop(number); }}>
+      <button className="thumbnail-card" onClick={() => onSelect(number)} aria-label={`Przejdź do strony ${number}`}>
         <span className="thumbnail-grip"><GripVertical size={14} /></span>
-        {page.blank ? <div className="blank-preview"><span>PUSTA STRONA</span></div> : <canvas ref={canvasRef} className="thumbnail-canvas" />}
+        <canvas ref={canvasRef} className="thumbnail-canvas" />
       </button>
       <div className="thumbnail-meta">
-        <span>Strona {index + 1}</span>
-        <button className="delete-page" onClick={() => onDelete(index)} title={`Usuń stronę ${index + 1}`} aria-label={`Usuń stronę ${index + 1}`}><Trash2 size={14} /></button>
+        <span>Strona {number}</span>
+        {canDelete && <button className="delete-page" onClick={() => onDelete(number)} title={`Usuń stronę ${number}`} aria-label={`Usuń stronę ${number}`}><Trash2 size={14} /></button>}
       </div>
     </div>
   );
 }
 
-export default function ThumbnailSidebar({ pages, sources, pageNumber, onSelect, onDelete, onMove, onAddBlank }) {
-  const dragIndex = useRef(null);
+export default function ThumbnailSidebar({ pdfDocument, pageCount, pageNumber, onSelect, onDelete, onMove, editable }) {
+  const dragFrom = useRef(null);
   return (
     <aside className="sidebar">
-      <div className="sidebar-heading"><span>STRONY</span><span className="page-count">{pages.length}</span></div>
+      <div className="sidebar-heading"><span>STRONY</span><span className="page-count">{pageCount}</span></div>
       <div className="thumbnail-list">
-        {pages.map((page, index) => (
+        {Array.from({ length: pageCount }, (_, index) => index + 1).map((number) => (
           <Thumbnail
-            key={page.id}
-            page={page}
-            index={index}
-            sources={sources}
-            selected={pageNumber === index + 1}
-            onSelect={(value) => onSelect(value + 1)}
+            key={`${pdfDocument.fingerprints?.[0]}-${number}`}
+            pdfDocument={pdfDocument}
+            number={number}
+            selected={pageNumber === number}
+            canDelete={editable && pageCount > 1}
+            onSelect={onSelect}
             onDelete={onDelete}
-            onDragStart={(value) => { dragIndex.current = value; }}
+            onDragStart={(value) => { dragFrom.current = editable ? value : null; }}
             onDrop={(value) => {
-              if (dragIndex.current !== null) onMove(dragIndex.current, value);
-              dragIndex.current = null;
+              if (dragFrom.current !== null && dragFrom.current !== value) onMove(dragFrom.current, value);
+              dragFrom.current = null;
             }}
           />
         ))}
       </div>
-      <button className="add-page-button" onClick={onAddBlank}><Plus size={16} /> Dodaj pustą stronę</button>
-      <div className="sidebar-tip"><FilePlus2 size={14} /> Przeciągnij miniatury, aby zmienić kolejność.</div>
+      {editable && <div className="sidebar-tip">Przeciągnij miniaturę, aby zmienić kolejność stron.</div>}
     </aside>
   );
 }

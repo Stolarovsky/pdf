@@ -1,32 +1,82 @@
 # PDF Studio
 
-PDF Studio is a client-side PDF viewer and organizer built with React, Vite, Tailwind CSS, PDF.js, and `pdf-lib`. Files are processed locally in your browser.
+Przeglądarka i edytor PDF na komputer (Windows, Linux) oraz w przeglądarce. Najważniejsze: **prawdziwe formularze interaktywne**, działające jak w Adobe Acrobat Reader, a nie pola narysowane na obrazku strony.
 
-## Requirements
+## Na czym to stoi
 
-- Node.js 20.16 or newer
-- npm
+Wzorem jest przeglądarka PDF w Firefoksie: [PDF.js](https://github.com/mozilla/pdf.js) od Mozilli, z oficjalnymi komponentami `pdf_viewer` (przykład `examples/components/simpleviewer`).
 
-## Install and run
+- **Formularze AcroForm**: pola tekstowe, pola wyboru, przyciski opcji, listy, przyciski. Kontrolki tworzy PDF.js z definicji pól w pliku.
+- **JavaScript w formularzach**: obliczenia (`AFSimple_Calculate`, kolejność `/CO`), formatowanie liczb i dat (`AFNumber_Format`…), walidacja z `app.alert`, akcje przycisków i zdarzenia dokumentu (WillSave, WillPrint). Skrypty działają w odizolowanej piaskownicy QuickJS (WebAssembly), bez dostępu do plików i sieci.
+- **Formularze XFA** (np. z niektórych urzędów): renderowane i wypełniane przez warstwę XFA w PDF.js.
+- **Zapis jak w Acrobacie**: `saveDocument()` dopisuje wartości do **oryginalnych pól** jako aktualizację przyrostową. Nazwy pól, skrypty i wygląd zostają, a inne programy (Acrobat, urzędowe systemy) czytają plik bez problemu.
+- **Adnotacje** (edytory PDF.js): tekst, rysowanie lub odręczny podpis, zakreślanie, obrazy. Zapisują się jako standardowe adnotacje PDF (FreeText, Ink, Highlight, Stamp).
+- **Strony i hasła**: [qpdf](https://github.com/qpdf/qpdf) w WebAssembly. Usuwanie, przestawianie, wstawianie stron i pustych stron zachowuje formularz razem ze skryptami: bazą jest bieżący dokument, a pola z dołączanych plików qpdf dokleja i przy duplikatach nazw nadaje nowe nazwy. Szyfrowanie AES-256.
+
+Inne przejrzane projekty: [EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer) (PDFium w WebAssembly) wypełnia pola, ale w wersji wasm nie wykonuje JavaScriptu formularzy. Dlatego obliczenia i walidacja z Acrobata by tam nie działały. [NightPDF](https://github.com/Lunarequest/NightPDF) (Electron + PDF.js) jest zarchiwizowany i nie ma formularzy.
+
+## Uruchomienie
 
 ```bash
 npm install
-npm run dev
+npm run dev        # wersja w przeglądarce (Vite)
+npm run app:dev    # aplikacja desktopowa w trybie deweloperskim
+npm run app        # aplikacja desktopowa z buildu produkcyjnego
 ```
 
-Open the local URL printed by Vite (usually `http://localhost:5173`). Create a production build with `npm run build`, or preview it with `npm run preview`.
+## Instalacja na Windows krok po kroku
 
-## Features
+1. **Node.js 22 LTS** (raz): `winget install OpenJS.NodeJS.LTS`, potem nowe okno PowerShell. Sprawdź: `node -v`.
+2. **Pobranie kodu**:
+   ```powershell
+   cd C:\workspace\tools
+   git clone https://github.com/Stolarovsky/pdf.git
+   cd pdf
+   ```
+   (Gdy repozytorium już jest: `git pull`.)
+3. **Zbudowanie instalatora**:
+   ```powershell
+   npm install
+   npm run dist:win
+   ```
+   Wynik: `release\PDF Studio Setup 1.0.0.exe`.
+4. **Instalacja**: uruchom instalator. Instalator nie jest podpisany certyfikatem, więc SmartScreen może pokazać „System Windows ochronił ten komputer”: **Więcej informacji → Uruchom mimo to**. Instalacja idzie na bieżącego użytkownika, bez uprawnień administratora.
+5. **Ustawienie jako domyślnej**: uruchom PDF Studio i kliknij **Ustaw jako domyślną** (ekran startowy albo pasek stanu; także menu Pomoc). Otworzą się Ustawienia → Aplikacje domyślne → PDF Studio. Przy **.pdf** wybierz PDF Studio.
+   - Bez przycisku: prawy klik na dowolnym PDF → **Otwórz za pomocą → Wybierz inną aplikację → PDF Studio → Zawsze**.
+   - Sprawdzenie: dwuklik na PDF otwiera PDF Studio, a przycisk „Ustaw jako domyślną” znika.
+6. **Aktualizacja**: `git pull`, `npm install`, `npm run dist:win` i ponowna instalacja (ustawienia domyślnej aplikacji zostają).
+7. **Odinstalowanie**: Ustawienia → Aplikacje → PDF Studio → Odinstaluj. Wpisy skojarzeń z rejestru są usuwane.
 
-- Open PDF files using the file picker or drag and drop.
-- Preview page thumbnails and navigate pages with previous/next, direct page selection, and zoom controls.
-- Fill interactive text, checkbox, radio, and selection fields in PDF forms; supported fields remain interactive in the exported PDF. For non-interactive PDFs, place text that can be moved and resized or an X mark on the page; these edits are included in the exported PDF.
-- Reorder pages by dragging thumbnails and remove individual pages.
-- Add blank pages or insert pages from another PDF before the currently selected page.
-- Append additional PDFs to merge them with the current document.
-- Open password-protected PDFs by entering their password. The supplied password is checked before the file is decrypted locally for editing; exporting without a password is available only after successful verification.
-- Protect an exported PDF with a new password. The app uses AES-256 encryption and does not store passwords.
-- Export the edited document as a PDF.
-- Switch between light and dark themes.
+Rejestracja w systemie (ProgID `PDFStudio.Document`, Capabilities, RegisteredApplications) jest w `build/installer.nsh`. Windows 10/11 nie pozwala programom same ustawić się jako domyślne (wybór chroni skrót UserChoice), dlatego ostatni krok zawsze wykonuje użytkownik.
 
-PDFs are rendered locally by PDF.js, assembled by `pdf-lib`, and password operations use qpdf compiled to WebAssembly. No files are uploaded to a server.
+### Linux (Fedora)
+
+```bash
+npm install && npm run dist          # release/*.rpm i *.AppImage
+sudo dnf install ./release/pdf-studio-*.x86_64.rpm
+xdg-mime default pdf-studio.desktop application/pdf   # albo przycisk „Ustaw jako domyślną”
+```
+
+## Obsługa
+
+- Dwuklik na PDF otwiera go w nowym oknie. Kolejne pliki trafiają do działającej aplikacji.
+- **Ctrl+S** zapisuje do oryginalnego pliku (atomowo, przez plik tymczasowy), **Ctrl+Shift+S** to Zapisz jako, **Ctrl+P** drukuje z wypełnionymi polami, **Ctrl+F** wyszukuje, **Ctrl +/−** zmienia powiększenie.
+- Zamknięcie okna z niezapisanymi zmianami pyta: Zapisz / Nie zapisuj / Anuluj.
+- Pliki z hasłem: aplikacja pyta o hasło przy otwarciu i zapisuje z tym samym hasłem. „Hasło” w pasku zmienia je albo usuwa.
+- Miniatury: przeciągnij, żeby zmienić kolejność; kosz usuwa stronę. Przyciski w pasku wstawiają pustą stronę lub strony z innego PDF za bieżącą.
+
+## Testy
+
+```bash
+npm test           # jednostkowe (Node): układ stron, qpdf, zapis PDF.js
+npm run test:e2e   # E2E: zbudowana aplikacja w Chromium i aplikacja desktopowa (Electron, ukryte okna)
+npm run fixtures   # przykładowe PDF-y w test/fixtures/
+```
+
+`test/fixtures/formularz-interaktywny.pdf` to formularz z prawdziwymi skryptami Acrobata (obliczenie sumy, formatowanie, walidacja, przycisk z akcją JS). Testy E2E sprawdzają, że skrypty działają w aplikacji, a zapisany plik ma wartości w oryginalnych polach z zachowanymi skryptami.
+
+## Ograniczenia
+
+- Podpisy cyfrowe (certyfikaty) są zachowywane przy zapisie, bo zapis jest przyrostowy, ale aplikacja nie składa nowych podpisów certyfikatem. Odręczny podpis to adnotacja.
+- Skrypty z dostępem do plików, sieci lub drukarki (`app.launchURL`, `submitForm` do serwera itp.) są celowo wyłączone, tak jak w Firefoksie.
+- Dynamiczne formularze XFA, które zmieniają układ stron, są obsługiwane w zakresie PDF.js. Adnotacji w czystych formularzach XFA nie da się dodawać.

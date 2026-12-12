@@ -1,0 +1,125 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { pdfjsAssets, pdfjsLib } from './pdfjs.js';
+import { EventBus, PDFFindController, PDFLinkService, PDFScriptingManager, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
+import 'pdfjs-dist/web/pdf_viewer.css';
+
+const { AnnotationEditorType, AnnotationMode } = pdfjsLib;
+
+export const EditorTool = {
+  NONE: AnnotationEditorType.NONE,
+  TEXT: AnnotationEditorType.FREETEXT,
+  DRAW: AnnotationEditorType.INK,
+  HIGHLIGHT: AnnotationEditorType.HIGHLIGHT,
+  IMAGE: AnnotationEditorType.STAMP,
+};
+
+/**
+ * Widok dokumentu zbudowany z komponentów PDF.js (jak przeglądarka PDF w Firefoksie):
+ * - pola formularzy AcroForm są natywnymi kontrolkami z wartościami w annotationStorage dokumentu,
+ * - JavaScript z PDF (obliczenia, formatowanie, walidacja, akcje przycisków) działa w piaskownicy QuickJS,
+ * - formularze XFA są renderowane przez warstwę XFA,
+ * - tekst, rysunki, zakreślenia i obrazy dodaje edytor adnotacji PDF.js.
+ */
+const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onScaleChange, onEditorModeChange, onReady }, ref) {
+  const containerRef = useRef(null);
+  const parts = useRef(null);
+  const callbacks = useRef({});
+  callbacks.current = { onPageChange, onScaleChange, onEditorModeChange, onReady };
+
+  useEffect(() => {
+    const eventBus = new EventBus();
+    const linkService = new PDFLinkService({ eventBus, externalLinkTarget: 2 /* LinkTarget.BLANK */ });
+    const findController = new PDFFindController({ eventBus, linkService });
+    const scriptingManager = new PDFScriptingManager({
+      eventBus,
+      sandboxBundleSrc: pdfjsAssets.sandboxUrl,
+      wasmUrl: pdfjsAssets.wasmUrl,
+    });
+    const viewer = new PDFViewer({
+      container: containerRef.current,
+      eventBus,
+      linkService,
+      findController,
+      scriptingManager,
+      annotationMode: AnnotationMode.ENABLE_FORMS,
+      annotationEditorMode: AnnotationEditorType.NONE,
+      enableHighlightFloatingButton: false,
+    });
+    linkService.setViewer(viewer);
+    scriptingManager.setViewer(viewer);
+    eventBus.on('pagechanging', ({ pageNumber }) => callbacks.current.onPageChange?.(pageNumber));
+    eventBus.on('scalechanging', ({ scale }) => callbacks.current.onScaleChange?.(scale));
+    eventBus.on('annotationeditormodechanged', ({ mode }) => callbacks.current.onEditorModeChange?.(mode));
+    // Gotowość piaskownicy skryptów (data-scripting="ready"): od tej chwili działają obliczenia i walidacja.
+    eventBus.on('sandboxcreated', () => containerRef.current?.setAttribute('data-scripting', 'ready'));
+    eventBus.on('pagesinit', () => {
+      viewer.currentScaleValue = 'page-width';
+      callbacks.current.onReady?.();
+    });
+    parts.current = { eventBus, linkService, findController, scriptingManager, viewer };
+    return () => {
+      viewer.setDocument(null);
+      linkService.setDocument(null);
+      parts.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const current = parts.current;
+    if (!current) return;
+    containerRef.current?.removeAttribute('data-scripting');
+    current.viewer.setDocument(pdfDocument || null);
+    current.linkService.setDocument(pdfDocument || null, null);
+  }, [pdfDocument]);
+
+  useImperativeHandle(ref, () => ({
+    goToPage(pageNumber) {
+      const viewer = parts.current?.viewer;
+      if (viewer && pageNumber >= 1 && pageNumber <= viewer.pagesCount) viewer.currentPageNumber = pageNumber;
+    },
+    /** Liczba (1 = 100%) albo 'page-width' / 'page-fit' / 'auto'. */
+    setScale(value) {
+      const viewer = parts.current?.viewer;
+      if (!viewer) return;
+      if (typeof value === 'number') viewer.currentScale = value;
+      else viewer.currentScaleValue = value;
+    },
+    get scale() {
+      return parts.current?.viewer.currentScale ?? 1;
+    },
+    setEditorMode(mode) {
+      const viewer = parts.current?.viewer;
+      if (!viewer?.pdfDocument || viewer.pdfDocument.isPureXfa) return;
+      viewer.annotationEditorMode = { mode };
+    },
+    setEditorParam(type, value) {
+      parts.current?.eventBus.dispatch('switchannotationeditorparams', { source: null, type, value });
+    },
+    find(query, { again = false, previous = false } = {}) {
+      parts.current?.eventBus.dispatch('find', {
+        source: null, type: again ? 'again' : '', query, caseSensitive: false, entireWord: false,
+        highlightAll: true, findPrevious: previous, matchDiacritics: false,
+      });
+    },
+    /** Zdarzenia dokumentu dla skryptów PDF (WillSave/DidSave/WillPrint/DidPrint), jak w Acrobacie. */
+    willSave: () => parts.current?.scriptingManager.dispatchWillSave(),
+    didSave: () => parts.current?.scriptingManager.dispatchDidSave(),
+    willPrint: () => parts.current?.scriptingManager.dispatchWillPrint(),
+    didPrint: () => parts.current?.scriptingManager.dispatchDidPrint(),
+    /** Zatwierdza edytowane pole (np. przed zapisem), tak jak opuszczenie pola w Acrobacie. */
+    commitActiveField() {
+      const active = globalThis.document.activeElement;
+      if (active && containerRef.current?.contains(active)) active.blur();
+    },
+  }), []);
+
+  return (
+    <div className="pdf-viewer-host">
+      <div ref={containerRef} className="pdf-viewer-container" tabIndex={-1}>
+        <div className="pdfViewer" />
+      </div>
+    </div>
+  );
+});
+
+export default PdfViewer;

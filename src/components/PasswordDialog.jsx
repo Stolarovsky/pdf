@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { KeyRound, LockKeyhole, X } from 'lucide-react';
 
-export default function PasswordDialog({ mode, error, onSubmit, onCancel }) {
+/**
+ * mode "open": hasło do otwarcia dokumentu.
+ * mode "protect": nowe hasło dla zapisywanego pliku (albo usunięcie hasła, gdy plik je ma).
+ */
+export default function PasswordDialog({ mode, error, hasPassword, onSubmit, onRemove, onCancel }) {
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const protecting = mode === 'protect';
@@ -13,16 +17,14 @@ export default function PasswordDialog({ mode, error, onSubmit, onCancel }) {
   }
 
   return (
-    <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onCancel();
-    }}>
+    <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
       <section className="password-dialog" role="dialog" aria-modal="true" aria-labelledby="password-title">
         <button className="dialog-close icon-button" onClick={onCancel} aria-label="Zamknij"><X size={18} /></button>
         <div className="password-dialog-icon">{protecting ? <LockKeyhole size={21} /> : <KeyRound size={21} />}</div>
-        <h2 id="password-title">{protecting ? 'Zabezpiecz plik PDF' : 'Wprowadź hasło'}</h2>
+        <h2 id="password-title">{protecting ? 'Hasło do pliku' : 'Wprowadź hasło'}</h2>
         <p>{protecting
-          ? 'Ustaw hasło wymagane do otwarcia pobranego pliku. Zapisz je w bezpiecznym miejscu.'
-          : 'Ten dokument jest chroniony. Podaj hasło, aby otworzyć i edytować jego strony.'}</p>
+          ? 'Hasło będzie wymagane do otwarcia zapisanego pliku (AES-256). Zostanie użyte przy najbliższym zapisie.'
+          : 'Ten dokument jest chroniony hasłem.'}</p>
         <form onSubmit={submit}>
           <label className="password-label" htmlFor="pdf-password">{protecting ? 'Nowe hasło' : 'Hasło do dokumentu'}</label>
           <input autoFocus id="pdf-password" className="password-input" type="password" autoComplete={protecting ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} />
@@ -33,9 +35,10 @@ export default function PasswordDialog({ mode, error, onSubmit, onCancel }) {
           </>}
           {error && <div className="password-error" role="alert">{error}</div>}
           <div className="dialog-actions">
+            {protecting && hasPassword && <button type="button" className="button button-quiet" onClick={onRemove}>Usuń hasło</button>}
             <button type="button" className="button button-quiet" onClick={onCancel}>Anuluj</button>
             <button type="submit" className="button button-primary" disabled={!password || (protecting && password !== confirmation)}>
-              {protecting ? 'Pobierz z hasłem' : 'Otwórz PDF'}
+              {protecting ? 'Ustaw hasło' : 'Otwórz'}
             </button>
           </div>
         </form>

@@ -1,0 +1,106 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { _electron as electron } from 'playwright';
+import { PDFDocument } from 'pdf-lib';
+import { buildInteractiveForm } from '../fixtures/buildFixtures.mjs';
+
+/** Aplikacja desktopowa: otwarcie pliku z linii poleceń (jak dwuklik w Eksploratorze), zapis do oryginału. */
+
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+let app;
+let dir;
+let file;
+
+async function launch(...args) {
+  app = await electron.launch({ args: [root, ...args], env: { ...process.env, PDF_STUDIO_HIDDEN: '1' } });
+  const window = await app.firstWindow();
+  // Ukryte okno nie dostaje fokusu; emulacja przywraca zdarzenia focus/blur, od których zależą skrypty pól.
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  return window;
+}
+
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-studio-desktop-'));
+  file = path.join(dir, 'wniosek.pdf');
+  await fs.writeFile(file, await buildInteractiveForm());
+});
+afterEach(async () => {
+  // app.exit pomija pytanie o niezapisane zmiany.
+  await app?.evaluate(({ app: electronApp }) => electronApp.exit(0)).catch(() => undefined);
+  app = undefined;
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+/**
+ * Wpisuje jak użytkownik i zatwierdza Tabem. Okno testowe jest ukryte, a w nim aktualizacje z piaskownicy
+ * skryptów docierają wolniej (brak klatek animacji), dlatego klawisze idą co 150 ms; element.blur() nie
+ * zatwierdza pola bez prawdziwego fokusu okna.
+ */
+async function typeField(page, name, text) {
+  const input = page.locator(`.annotationLayer [name="${name}"]`);
+  await input.focus();
+  await page.waitForTimeout(200);
+  for (const character of text) {
+    await page.keyboard.press(character);
+    await page.waitForTimeout(150);
+  }
+  await page.keyboard.press('Tab');
+}
+
+const sendCommand = (command) => app.evaluate(({ BrowserWindow }, name) => BrowserWindow.getAllWindows()[0].webContents.send('pdf:command', name), command);
+
+describe('aplikacja desktopowa', () => {
+  it('otwiera plik podany przy uruchomieniu, wypełnia go i zapisuje w miejscu (Ctrl+S)', async () => {
+    const page = await launch(file);
+    const cena = page.locator('.annotationLayer [name="cena"]');
+    await cena.waitFor({ timeout: 30_000 });
+    await page.locator('[data-scripting="ready"]').waitFor();
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle())).toBe('wniosek.pdf – PDF Studio');
+
+    await typeField(page, 'cena', '10');
+    await typeField(page, 'ilosc', '2');
+    await expect.poll(() => page.locator('.annotationLayer [name="suma"]').inputValue()).toBe('20.00 zl');
+    await expect.poll(() => page.locator('.status-bar').textContent()).toContain('Niezapisane zmiany');
+
+    await sendCommand('save');
+    await expect.poll(() => page.locator('.status-bar').textContent()).toContain('Zapisano');
+    const form = (await PDFDocument.load(await fs.readFile(file))).getForm();
+    expect(Number(form.getTextField('cena').getText())).toBe(10);
+    expect(Number(form.getTextField('suma').getText())).toBe(20);
+    // Zapis atomowy nie zostawia plików tymczasowych.
+    expect(await fs.readdir(dir)).toEqual(['wniosek.pdf']);
+  });
+
+  it('zamknięcie z niezapisanymi zmianami pyta o zapis; „Anuluj” zostawia okno', async () => {
+    const page = await launch(file);
+    await page.locator('.annotationLayer [name="uwagi"]').waitFor({ timeout: 30_000 });
+    await page.locator('[data-scripting="ready"]').waitFor();
+    await typeField(page, 'uwagi', 'zmiana');
+    await expect.poll(() => page.locator('.status-bar').textContent()).toContain('Niezapisane zmiany');
+
+    await app.evaluate(({ dialog }) => {
+      globalThis.asked = [];
+      dialog.showMessageBox = async (_win, options) => { globalThis.asked.push(options.message); return { response: 2 }; };
+    });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await expect.poll(() => app.evaluate(() => globalThis.asked)).toEqual(['Zapisać zmiany w „wniosek.pdf”?']);
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+
+    // „Nie zapisuj”: okno się zamyka, plik bez zmian.
+    const before = await fs.readFile(file);
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
+    const closed = app.waitForEvent('close');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await closed;
+    app = undefined;
+    expect((await fs.readFile(file)).equals(before)).toBe(true);
+  });
+
+  it('bez argumentu pokazuje ekran startowy', async () => {
+    const page = await launch();
+    await expect.poll(() => page.locator('h1').textContent()).toContain('PDF');
+  });
+});

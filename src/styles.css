@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -96,7 +94,7 @@ button { cursor: pointer; }
 .overlay-text-input:focus, .overlay-size-control select:focus { border-color: #7773e9; }
 .overlay-size-control { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 9px; white-space: nowrap; }
 .overlay-size-control select { height: 27px; border: 1px solid var(--border); border-radius: 5px; color: var(--text); background: var(--surface); font-size: 10px; }
-.viewer-area { flex: 1; min-height: 0; overflow: auto; }
+.viewer-area { position: relative; flex: 1; min-height: 0; }
 .viewer-scroll { min-height: 100%; display: flex; flex-direction: column; align-items: center; padding: 22px 30px 35px; }
 .viewer-page-label { width: min(100%, 850px); margin-bottom: 10px; color: var(--muted); font-size: 10px; }
 .document-page { position: relative; display: inline-flex; min-width: 120px; min-height: 160px; align-items: center; justify-content: center; background: white; box-shadow: 0 3px 16px #20263620; }
@@ -162,4 +160,37 @@ button { cursor: pointer; }
   .feature-row span { font-size: 10px; }
   .upload-content { padding-top: 60px; }
   .privacy-badge { font-size: 0; }
+}
+
+/* Widok PDF.js: kontener musi mieć position:absolute i własne przewijanie. */
+.pdf-viewer-host { position: absolute; inset: 0; }
+.pdf-viewer-container { position: absolute; inset: 0; overflow: auto; outline: none; padding: 12px 0 24px; }
+.pdf-viewer-container .pdfViewer .page { margin: 10px auto; border: 0; box-shadow: 0 3px 16px #20263620; }
+.dark .pdf-viewer-container .pdfViewer .page { box-shadow: 0 3px 16px #000a; }
+/* Pola formularza: delikatne podświetlenie jak w Acrobacie. */
+.pdfViewer .annotationLayer .textWidgetAnnotation :is(input, textarea):not(:focus),
+.pdfViewer .annotationLayer .choiceWidgetAnnotation select:not(:focus),
+.pdfViewer .annotationLayer .buttonWidgetAnnotation:is(.checkBox, .radioButton) input:not(:focus) { background-color: #dfe6ff; }
+.pdfViewer .annotationLayer .textWidgetAnnotation :is(input, textarea):focus { background-color: transparent; outline: 2px solid #5b57e9; }
+
+.tool-group { display: flex; align-items: center; gap: 2px; }
+.tool-button.active { color: #fff; background: #5b57e9; }
+.tool-color { width: 26px; height: 24px; padding: 0; border: 1px solid var(--border, #dde0e7); border-radius: 5px; background: none; }
+.tool-size { height: 26px; border: 1px solid var(--border, #dde0e7); border-radius: 5px; background: var(--surface, #fff); color: inherit; font-size: 11px; }
+.search-bar { margin-left: auto; display: flex; align-items: center; gap: 3px; }
+.search-bar input { width: 220px; height: 28px; padding: 0 9px; border: 1px solid var(--border, #dde0e7); border-radius: 6px; background: var(--surface, #fff); color: inherit; font-size: 12px; outline: none; }
+.search-bar input:focus { border-color: #5b57e9; }
+.busy-indicator { position: absolute; left: 50%; top: 56px; z-index: 4; transform: translateX(-50%); padding: 8px 14px; border-radius: 7px; color: #fff; background: #242a35e6; font-size: 12px; }
+.default-app-banner { display: inline-flex; align-items: center; gap: 8px; margin: 0 auto 18px; padding: 6px 8px 6px 12px; border: 1px solid #d9d8fb; border-radius: 8px; color: #4c4ab8; background: #f3f2ff; font-size: 12px; }
+.status-bar .default-app-banner { margin: 0; padding: 2px 4px 2px 10px; }
+.dark .default-app-banner { border-color: #3c3a7a; color: #c9c8ff; background: #26254a; }
+
+/* Druk: tylko wyrenderowane strony. */
+#print-container { display: none; }
+@media print {
+  @page { margin: 0; }
+  body.is-printing > *:not(#print-container) { display: none !important; }
+  body.is-printing #print-container { display: block; }
+  .print-page { break-after: page; page-break-after: always; display: flex; justify-content: center; }
+  .print-page img { display: block; }
 }
