@@ -1,5 +1,9 @@
 # PDF Studio
 
+> **⚠️ Do przetestowania (wersja z 2026-12-12).** Interaktywne formularze, aplikacja desktopowa i rejestracja jako domyślnej
+> aplikacji PDF są nowe. Testy automatyczne przechodzą na Linuksie (Chromium i Electron), ale **na Windowsie nic nie było
+> jeszcze uruchamiane**. Przed codziennym użyciem przejdź listę [Do przetestowania na Windowsie](#do-przetestowania-na-windowsie).
+
 Przeglądarka i edytor PDF na komputer (Windows, Linux) oraz w przeglądarce. Najważniejsze: **prawdziwe formularze interaktywne**, działające jak w Adobe Acrobat Reader, a nie pola narysowane na obrazku strony.
 
 ## Na czym to stoi
@@ -74,6 +78,19 @@ npm run fixtures   # przykładowe PDF-y w test/fixtures/
 ```
 
 `test/fixtures/formularz-interaktywny.pdf` to formularz z prawdziwymi skryptami Acrobata (obliczenie sumy, formatowanie, walidacja, przycisk z akcją JS). Testy E2E sprawdzają, że skrypty działają w aplikacji, a zapisany plik ma wartości w oryginalnych polach z zachowanymi skryptami.
+
+## Do przetestowania na Windowsie
+
+- [ ] `npm run dist:win` tworzy `release\PDF Studio Setup 1.0.0.exe`, a instalacja przechodzi (SmartScreen: Więcej informacji → Uruchom mimo to).
+- [ ] PDF Studio jest w „Otwórz za pomocą” dla plików .pdf.
+- [ ] Przycisk **Ustaw jako domyślną** otwiera Ustawienia → Aplikacje domyślne → PDF Studio; po wybraniu .pdf dwuklik na PDF otwiera PDF Studio, a przycisk znika.
+- [ ] Dwuklik na drugim PDF przy otwartej aplikacji otwiera nowe okno (bez drugiej kopii programu).
+- [ ] Prawdziwy formularz urzędowy lub firmowy z obliczeniami: wartości się przeliczają, zapis (Ctrl+S) działa, plik otwiera się poprawnie w Adobe Acrobat Reader.
+- [ ] Formularz XFA (jeśli masz taki plik): wyświetla się i zapisuje.
+- [ ] Druk (Ctrl+P) z wypełnionymi polami, w poprawnym rozmiarze strony.
+- [ ] Zapis do pliku otwartego w innym programie pokazuje czytelny komunikat; „Zapisz jako” działa.
+- [ ] Plik z hasłem: otwarcie, zapis z tym samym hasłem, ustawienie i usunięcie hasła.
+- [ ] Odinstalowanie usuwa PDF Studio z „Otwórz za pomocą” i z Aplikacji domyślnych.
 
 ## Ograniczenia
 
