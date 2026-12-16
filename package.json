@@ -19,6 +19,7 @@
     "dist:win": "npm run build && electron-builder --win",
     "fixtures": "node test/fixtures/buildFixtures.mjs",
     "icons": "node scripts/build-icons.mjs",
+    "cli": "node scripts/cli.mjs",
     "test": "vitest run",
     "pretest:e2e": "playwright install chromium",
     "test:e2e": "npm run build && vitest run --config vitest.e2e.config.js"

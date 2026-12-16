@@ -121,6 +121,10 @@ export async function buildCombForm() {
   setActions(nazwisko, context, { F: upper });
   setActions(kod, context, { F: upper });
 
+  // Zasoby czcionek formularza (/DR), jak w formularzach z Acrobata: bez nich PDF.js nie narysuje polskich
+  // znaków w polu (pdf-lib ich nie tworzy, wstawia czcionkę tylko do wyglądu pól).
+  form.acroForm.dict.set(PDFName.of('DR'), context.obj({ Font: context.obj({ Helvetica: font.ref }) }));
+
   // Wygląd z wielkimi literami, a wartość pola zapisana tak, jak ją wpisano.
   const withAppearance = await PDFDocument.load(await doc.save({ updateFieldAppearances: true }));
   withAppearance.getForm().getTextField('nazwisko').acroField.dict.set(PDFName.of('V'), PDFString.of('Jan Kowalski'));

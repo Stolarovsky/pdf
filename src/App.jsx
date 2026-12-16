@@ -11,6 +11,7 @@ import PrintPreviewDialog from './components/PrintPreviewDialog.jsx';
 import { deletePage, documentPages, insertPages, movePage } from './engine/pages.js';
 import { assemblePages, blankPdf, decryptPdf, encryptPdf, getQpdf, PdfPasswordError } from './engine/qpdf.js';
 import { desktop, downloadBytes, isPdfFile } from './desktop.js';
+import { installAutomation } from './automation.js';
 
 const { AnnotationEditorParamsType } = pdfjsLib;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
@@ -308,6 +309,14 @@ export default function App() {
     return () => { offOpen(); offMenu(); offSave(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Interfejs dla CLI (tylko z parametrem ?automation w adresie).
+  useEffect(() => installAutomation({
+    getDocument: () => docRef.current?.pdf ?? null,
+    goToPage: (number) => viewerRef.current?.goToPage(number),
+    currentBytes: () => currentBytes(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
 
   useEffect(() => {
     if (desktop) return undefined;

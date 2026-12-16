@@ -64,16 +64,29 @@ xdg-mime default pdf-studio.desktop application/pdf   # albo przycisk „Ustaw j
 ## Obsługa
 
 - Dwuklik na PDF otwiera go w nowym oknie. Kolejne pliki trafiają do działającej aplikacji.
-- **Ctrl+S** zapisuje do oryginalnego pliku (atomowo, przez plik tymczasowy), **Ctrl+Shift+S** to Zapisz jako, **Ctrl+P** drukuje z wypełnionymi polami, **Ctrl+F** wyszukuje, **Ctrl +/−** zmienia powiększenie.
+- **Ctrl+S** zapisuje do oryginalnego pliku (atomowo, przez plik tymczasowy), **Ctrl+Shift+S** to Zapisz jako, **Ctrl+P** otwiera podgląd wydruku (wybór stron, rzeczywisty rozmiar albo dopasowanie do papieru, orientacja), a potem systemowe okno drukowania, **Ctrl+F** wyszukuje, **Ctrl +/−** zmienia powiększenie.
 - Zamknięcie okna z niezapisanymi zmianami pyta: Zapisz / Nie zapisuj / Anuluj.
 - Pliki z hasłem: aplikacja pyta o hasło przy otwarciu i zapisuje z tym samym hasłem. „Hasło” w pasku zmienia je albo usuwa.
 - Miniatury: przeciągnij, żeby zmienić kolejność; kosz usuwa stronę. Przyciski w pasku wstawiają pustą stronę lub strony z innego PDF za bieżącą.
 
+## Wypełnianie z wiersza poleceń (CLI)
+
+CLI otwiera plik w tej samej aplikacji, tylko w niewidocznej przeglądarce. Skrypty formularza (formatowanie, obliczenia, walidacja) działają tak samo jak w oknie, a wartości trafiają do oryginalnych pól. Przydaje się do wypełniania wniosków razem z Claude: pola i podpisy z dokumentu są w czytelnej liście, a obraz strony pokazuje wynik.
+
+```powershell
+npm run cli -- fields wniosek.pdf                        # lista pól: nazwa, typ, opis z dokumentu, opcje
+npm run cli -- fill wniosek.pdf -o wypelniony.pdf --set "Pole tekstowe 207=Jan Kowalski" --set "zgoda=tak"
+npm run cli -- fill wniosek.pdf -o wypelniony.pdf --values dane.json   # {"nazwa pola": "wartość"}
+npm run cli -- render wypelniony.pdf --page 1 -o strona1.png           # strona tak, jak wyjdzie z drukarki
+```
+
+Pole wyboru: `tak`/`nie`. Przycisk opcji: wartość z kolumny „opcje”. Komunikaty formularza (np. o błędnym e-mailu) CLI wypisuje po zapisie. Plik źródłowy nie jest nadpisywany, chyba że podasz `--in-place`.
+
 ## Testy
 
 ```bash
-npm test           # jednostkowe (Node): układ stron, qpdf, zapis PDF.js
-npm run test:e2e   # E2E: zbudowana aplikacja w Chromium i aplikacja desktopowa (Electron, ukryte okna)
+npm test           # jednostkowe (Node): układ stron, qpdf, zapis PDF.js, pola z kratkami, zakres stron
+npm run test:e2e   # E2E: aplikacja w Chromium, aplikacja desktopowa (Electron, ukryte okna) i CLI
 npm run fixtures   # przykładowe PDF-y w test/fixtures/
 ```
 
@@ -96,4 +109,5 @@ npm run fixtures   # przykładowe PDF-y w test/fixtures/
 
 - Podpisy cyfrowe (certyfikaty) są zachowywane przy zapisie, bo zapis jest przyrostowy, ale aplikacja nie składa nowych podpisów certyfikatem. Odręczny podpis to adnotacja.
 - Skrypty z dostępem do plików, sieci lub drukarki (`app.launchURL`, `submitForm` do serwera itp.) są celowo wyłączone, tak jak w Firefoksie.
+- Formularze bez zasobów czcionek (`/DR` w AcroForm), np. wygenerowane biblioteką pdf-lib: tekst z polskimi znakami (ą, ł, ż…) PDF.js zapisuje bez wyglądu pola i nie potrafi go narysować. Acrobat pokaże go poprawnie. Formularze z Acrobata i od urzędów mają te zasoby.
 - Dynamiczne formularze XFA, które zmieniają układ stron, są obsługiwane w zakresie PDF.js. Adnotacji w czystych formularzach XFA nie da się dodawać.
