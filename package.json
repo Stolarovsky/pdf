@@ -1,7 +1,7 @@
 {
   "name": "pdf-studio",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "engines": {
     "node": ">=20.16.0"
@@ -22,7 +22,8 @@
     "cli": "node scripts/cli.mjs",
     "test": "vitest run",
     "pretest:e2e": "playwright install chromium",
-    "test:e2e": "npm run build && vitest run --config vitest.e2e.config.js"
+    "test:e2e": "npm run build && vitest run --config vitest.e2e.config.js",
+    "release:win": "npm run build && electron-builder --win --publish always"
   },
   "devDependencies": {
     "@mssio/qpdf-wasm": "^1.1.0",
@@ -63,7 +64,8 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "include": "build/installer.nsh"
+      "include": "build/installer.nsh",
+      "artifactName": "PDF-Studio-Setup-${version}.${ext}"
     },
     "linux": {
       "target": [
@@ -90,6 +92,23 @@
           "role": "Editor"
         }
       ]
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Stolarovsky",
+        "repo": "pdf",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "author": "Stolarovsky",
+  "homepage": "https://github.com/Stolarovsky/pdf",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Stolarovsky/pdf.git"
   }
 }

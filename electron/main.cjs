@@ -251,6 +251,24 @@ function registerIpc() {
   });
 }
 
+/**
+ * Aktualizacje z GitHub Releases (electron-updater): sprawdzenie przy starcie zainstalowanej wersji,
+ * pobranie w tle, systemowe powiadomienie; instalacja przy zamknięciu aplikacji.
+ * Pomijane w trybie deweloperskim, w testach i bez sieci.
+ */
+function checkForUpdates() {
+  if (!app.isPackaged || process.env.PDF_STUDIO_HIDDEN === '1' || process.env.PDF_STUDIO_NO_UPDATES === '1') return;
+  try {
+    const { autoUpdater } = require('electron-updater');
+    autoUpdater.checkForUpdatesAndNotify({
+      title: 'PDF Studio: dostępna aktualizacja',
+      body: 'Wersja {version} zainstaluje się po zamknięciu aplikacji.',
+    }).catch((error) => console.warn('Aktualizacja:', error.message));
+  } catch (error) {
+    console.warn('Aktualizacja niedostępna:', error.message);
+  }
+}
+
 /** Zapis przez plik tymczasowy w tym samym katalogu: przerwany zapis nie niszczy oryginału. */
 async function writeAtomically(filePath, bytes) {
   const temporary = `${filePath}.${process.pid}.tmp`;
@@ -292,6 +310,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     registerIpc();
     buildMenu();
+    checkForUpdates();
     const files = [...pdfArgs(process.argv), ...macQueue];
     if (files.length) files.forEach((file) => createWindow(file));
     else createWindow();
