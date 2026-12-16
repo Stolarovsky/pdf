@@ -1,6 +1,6 @@
 name: Wydanie
 
-# Nowa wersja: zmień "version" w package.json, scal do main, potem:
+# Nowa wersja: zmień "version" w package.json, dopisz sekcję w CHANGELOG.md, scal do main, potem:
 #   git tag v1.2.0 && git push origin v1.2.0
 # Workflow uruchamia testy, buduje instalator Windows i publikuje go w GitHub Releases.
 # Zainstalowane aplikacje pobiorą aktualizację same (electron-updater, plik latest.yml).
@@ -28,9 +28,29 @@ jobs:
           if [ "$expected" != "$GITHUB_REF_NAME" ]; then
             echo "Tag $GITHUB_REF_NAME, a package.json ma $expected"; exit 1
           fi
+      - name: Opis wydania z CHANGELOG.md
+        run: node scripts/release-notes.mjs ${{ github.ref_name }} > release-notes.md
       - run: npm test
       - run: npm run test:e2e
-      - name: Instalator i publikacja
+      # Szkic wydania przed budową: electron-builder wgrywa pliki do niego (bez szkicu potrafi
+      # założyć dwa wydania dla jednego tagu). Aktualizacje nie widzą szkiców, więc nikt nie pobierze
+      # połowicznego wydania.
+      - name: Szkic wydania z opisem z CHANGELOG.md
+        run: gh release create ${{ github.ref_name }} --draft --verify-tag --title "${{ github.ref_name }}" --notes-file release-notes.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Instalator do szkicu
         run: npm run release:win
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publikacja (instalator, latest.yml, blockmap)
+        shell: bash
+        run: |
+          assets=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '[.assets[].name] | join(" ")')
+          echo "Pliki: $assets"
+          for f in latest.yml ".exe" ".exe.blockmap"; do
+            case " $assets" in *"$f"*) ;; *) echo "Brak $f w wydaniu"; exit 1 ;; esac
+          done
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

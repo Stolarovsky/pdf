@@ -10,7 +10,9 @@
 2. Uruchom go. Windows może pokazać niebieskie okno „System Windows ochronił ten komputer”, bo instalator nie ma płatnego certyfikatu: kliknij **Więcej informacji → Uruchom mimo to**. Instalacja nie wymaga hasła administratora.
 3. Otwórz PDF Studio i kliknij **Ustaw jako domyślną**, a w Ustawieniach przy **.pdf** wybierz PDF Studio. Od teraz dwuklik na PDF otwiera PDF Studio.
 
-Aktualizacje instalują się same: aplikacja sprawdza nowe wersje przy starcie, pobiera je w tle i instaluje po zamknięciu.
+**Aktualizacje** nie wymagają odinstalowywania. Aplikacja sprawdza nowe wersje przy starcie, pobiera je w tle i instaluje po zamknięciu. Nowa wersja zastępuje starą w tym samym miejscu, więc w systemie nie zostaje nic do usunięcia. Ręcznie: menu **Pomoc → Sprawdź aktualizacje…** (z przyciskiem „Uruchom ponownie teraz”). Po aktualizacji pokazuje się okno **Co nowego**, a pełna lista zmian jest w [CHANGELOG.md](CHANGELOG.md).
+
+Kto ma wersję 1.0.0 zbudowaną ze źródeł, instaluje raz wersję z Releases na wierzch (bez odinstalowywania). Dalej aktualizuje się już sama.
 
 Przeglądarka i edytor PDF na komputer (Windows, Linux) oraz w przeglądarce. Najważniejsze: **prawdziwe formularze interaktywne**, działające jak w Adobe Acrobat Reader, a nie pola narysowane na obrazku strony.
 
@@ -63,9 +65,9 @@ Rejestracja w systemie (ProgID `PDFStudio.Document`, Capabilities, RegisteredApp
 
 ### Wydanie nowej wersji
 
-1. Zmień `"version"` w `package.json` (np. 1.2.0) i scal zmiany do `main`.
+1. Zmień `"version"` w `package.json` (np. 1.2.0), dopisz sekcję `## [1.2.0] – data` w `CHANGELOG.md` (test jednostkowy tego pilnuje) i scal zmiany do `main`.
 2. `git tag v1.2.0` i `git push origin v1.2.0`.
-3. Workflow **Wydanie** (`.github/workflows/release.yml`) uruchamia testy, buduje instalator i publikuje go w GitHub Releases razem z `latest.yml`, z którego korzystają automatyczne aktualizacje.
+3. Workflow **Wydanie** (`.github/workflows/release.yml`) uruchamia testy, zakłada szkic wydania z opisem z `CHANGELOG.md`, wgrywa instalator, `latest.yml` i `.blockmap`, a na końcu publikuje wydanie. Aktualizacje nie widzą szkiców, więc nikt nie pobierze niepełnego wydania.
 
 ### Linux (Fedora)
 

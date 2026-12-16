@@ -9,6 +9,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { setDefaultApp, defaultAppStatus } = require('./defaultApp.cjs');
 const recent = require('./recent.cjs');
+const updates = require('./updates.cjs');
 
 // Testy: osobny katalog danych (lista ostatnich plików), żeby nie mieszać z prawdziwą instalacją.
 if (process.env.PDF_STUDIO_USER_DATA) app.setPath('userData', process.env.PDF_STUDIO_USER_DATA);
@@ -166,6 +167,10 @@ function buildMenu() {
       label: 'Pomoc',
       submenu: [
         { label: 'Ustaw jako domyślną aplikację PDF', click: () => void setDefaultApp() },
+        { type: 'separator' },
+        { label: 'Sprawdź aktualizacje…', click: () => void updates.checkManually() },
+        { label: 'Co nowego', click: () => void updates.showWhatsNew() },
+        { label: `O programie (wersja ${app.getVersion()})`, click: () => void shell.openExternal('https://github.com/Stolarovsky/pdf/releases') },
       ],
     },
   ];
@@ -251,24 +256,6 @@ function registerIpc() {
   });
 }
 
-/**
- * Aktualizacje z GitHub Releases (electron-updater): sprawdzenie przy starcie zainstalowanej wersji,
- * pobranie w tle, systemowe powiadomienie; instalacja przy zamknięciu aplikacji.
- * Pomijane w trybie deweloperskim, w testach i bez sieci.
- */
-function checkForUpdates() {
-  if (!app.isPackaged || process.env.PDF_STUDIO_HIDDEN === '1' || process.env.PDF_STUDIO_NO_UPDATES === '1') return;
-  try {
-    const { autoUpdater } = require('electron-updater');
-    autoUpdater.checkForUpdatesAndNotify({
-      title: 'PDF Studio: dostępna aktualizacja',
-      body: 'Wersja {version} zainstaluje się po zamknięciu aplikacji.',
-    }).catch((error) => console.warn('Aktualizacja:', error.message));
-  } catch (error) {
-    console.warn('Aktualizacja niedostępna:', error.message);
-  }
-}
-
 /** Zapis przez plik tymczasowy w tym samym katalogu: przerwany zapis nie niszczy oryginału. */
 async function writeAtomically(filePath, bytes) {
   const temporary = `${filePath}.${process.pid}.tmp`;
@@ -310,10 +297,10 @@ if (!app.requestSingleInstanceLock()) {
     });
     registerIpc();
     buildMenu();
-    checkForUpdates();
+    updates.checkOnStartup();
     const files = [...pdfArgs(process.argv), ...macQueue];
-    if (files.length) files.forEach((file) => createWindow(file));
-    else createWindow();
+    const first = files.length ? files.map((file) => createWindow(file))[0] : createWindow();
+    first.once('ready-to-show', () => setTimeout(() => void updates.showWhatsNewAfterUpdate(), 800));
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 
