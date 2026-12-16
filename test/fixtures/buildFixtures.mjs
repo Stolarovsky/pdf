@@ -91,6 +91,42 @@ export async function buildInteractiveForm() {
   return doc.save({ updateFieldAppearances: true });
 }
 
+/**
+ * Formularz z polami z kratkami (comb), jak we wnioskach urzędów i dostawców energii: każdy znak w osobnej
+ * kratce, skrypt formatowania zamienia tekst na wielkie litery. Pole „nazwisko” ma już wartość
+ * „Jan Kowalski”, a wygląd zapisany w pliku pokazuje „JAN KOWALSKI” (tak jak po zapisie w Acrobacie).
+ */
+export async function buildCombForm() {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const form = doc.getForm();
+  const { context } = doc;
+  const page = doc.addPage([595, 842]);
+  const label = (text, y) => page.drawText(text, { x: 40, y: y + 6, size: 11, font });
+
+  label('Nazwisko', 760);
+  const nazwisko = form.createTextField('nazwisko');
+  nazwisko.setMaxLength(20);
+  nazwisko.enableCombing();
+  nazwisko.setText('JAN KOWALSKI');
+  nazwisko.addToPage(page, { x: 130, y: 755, width: 400, height: 20 });
+
+  label('Kod', 720);
+  const kod = form.createTextField('kod');
+  kod.setMaxLength(6);
+  kod.enableCombing();
+  kod.addToPage(page, { x: 130, y: 715, width: 120, height: 20 });
+
+  const upper = 'if (event.value) event.value = event.value.toUpperCase();';
+  setActions(nazwisko, context, { F: upper });
+  setActions(kod, context, { F: upper });
+
+  // Wygląd z wielkimi literami, a wartość pola zapisana tak, jak ją wpisano.
+  const withAppearance = await PDFDocument.load(await doc.save({ updateFieldAppearances: true }));
+  withAppearance.getForm().getTextField('nazwisko').acroField.dict.set(PDFName.of('V'), PDFString.of('Jan Kowalski'));
+  return withAppearance.save({ updateFieldAppearances: false });
+}
+
 export async function buildPlain(pages = 2, title = 'Inny dokument') {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -103,5 +139,6 @@ export async function buildPlain(pages = 2, title = 'Inny dokument') {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await fs.writeFile(path.join(here, 'formularz-interaktywny.pdf'), await buildInteractiveForm());
   await fs.writeFile(path.join(here, 'zwykly.pdf'), await buildPlain());
+  await fs.writeFile(path.join(here, 'formularz-kratki.pdf'), await buildCombForm());
   console.log('Zapisano test/fixtures/*.pdf');
 }

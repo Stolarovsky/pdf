@@ -47,6 +47,12 @@ const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onS
     });
     linkService.setViewer(viewer);
     scriptingManager.setViewer(viewer);
+    // Pole z kratkami (comb) mieści wszystkie znaki, ale po wpisaniu ostatniego przeglądarka przewija je
+    // w poziomie (przez odstęp za ostatnią literą). Tekst przesuwał się wtedy o pół kratki, a pierwszy znak znikał.
+    const keepCombUnscrolled = (event) => {
+      if (event.target instanceof HTMLInputElement && event.target.classList.contains('comb')) event.target.scrollLeft = 0;
+    };
+    containerRef.current.addEventListener('scroll', keepCombUnscrolled, true);
     eventBus.on('pagechanging', ({ pageNumber }) => callbacks.current.onPageChange?.(pageNumber));
     eventBus.on('scalechanging', ({ scale }) => callbacks.current.onScaleChange?.(scale));
     eventBus.on('annotationeditormodechanged', ({ mode }) => callbacks.current.onEditorModeChange?.(mode));
@@ -57,7 +63,9 @@ const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onS
       callbacks.current.onReady?.();
     });
     parts.current = { eventBus, linkService, findController, scriptingManager, viewer };
+    const container = containerRef.current;
     return () => {
+      container.removeEventListener('scroll', keepCombUnscrolled, true);
       viewer.setDocument(null);
       linkService.setDocument(null);
       parts.current = null;

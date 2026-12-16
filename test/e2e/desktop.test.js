@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { _electron as electron } from 'playwright';
 import { PDFDocument } from 'pdf-lib';
@@ -8,7 +9,7 @@ import { buildInteractiveForm } from '../fixtures/buildFixtures.mjs';
 
 /** Aplikacja desktopowa: otwarcie pliku z linii poleceń (jak dwuklik w Eksploratorze), zapis do oryginału. */
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let app;
 let dir;
 let file;

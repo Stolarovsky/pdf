@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { chromium } from 'playwright';
 import { preview } from 'vite';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { buildInteractiveForm, buildPlain } from '../fixtures/buildFixtures.mjs';
+import { buildCombForm, buildInteractiveForm, buildPlain } from '../fixtures/buildFixtures.mjs';
 
 /**
  * Test „czy to naprawdę działa jak w Acrobacie”: skrypty z PDF muszą się wykonać w aplikacji
@@ -172,6 +172,33 @@ describe('formularz interaktywny (AcroForm + JavaScript)', () => {
     await page.locator('#pdf-password').fill('tajne123');
     await page.getByRole('dialog').getByRole('button', { name: 'Otwórz' }).click();
     await expect.poll(() => field('cena').inputValue()).toBe('3.00');
+  });
+});
+
+describe('pola z kratkami (comb)', () => {
+  beforeEach(async () => {
+    await openFixture(await buildCombForm(), 'kratki.pdf');
+    await field('nazwisko').waitFor();
+    await page.locator('[data-scripting="ready"]').waitFor();
+  });
+
+  it('przed kliknięciem pokazuje sformatowaną wartość z odstępami między słowami', async () => {
+    await expect.poll(() => field('nazwisko').inputValue()).toBe('JAN KOWALSKI');
+    await field('nazwisko').click();
+    await expect.poll(() => field('nazwisko').inputValue()).toBe('Jan Kowalski');
+    await page.keyboard.press('Tab');
+    await expect.poll(() => field('nazwisko').inputValue()).toBe('JAN KOWALSKI');
+  });
+
+  it('po wpisaniu wszystkich znaków tekst nie przesuwa się względem kratek', async () => {
+    await field('kod').click();
+    await page.keyboard.type('ab1234', { delay: 20 });
+    await expect.poll(() => field('kod').inputValue()).toBe('ab1234');
+    expect(await field('kod').evaluate((element) => element.scrollLeft)).toBe(0);
+    // Kliknięcie obok pola: Tab z ostatniego pola wychodzi poza stronę, a wtedy PDF.js celowo nie zatwierdza.
+    const box = await page.locator('.pdfViewer .page').first().boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(() => field('kod').inputValue()).toBe('AB1234');
   });
 });
 
