@@ -13,9 +13,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 let app;
 let dir;
 let file;
+let userData;
 
 async function launch(...args) {
-  app = await electron.launch({ args: [root, ...args], env: { ...process.env, PDF_STUDIO_HIDDEN: '1' } });
+  app = await electron.launch({ args: [root, ...args], env: { ...process.env, PDF_STUDIO_HIDDEN: '1', PDF_STUDIO_USER_DATA: userData } });
   const window = await app.firstWindow();
   // Ukryte okno nie dostaje fokusu; emulacja przywraca zdarzenia focus/blur, od których zależą skrypty pól.
   const cdp = await window.context().newCDPSession(window);
@@ -25,6 +26,8 @@ async function launch(...args) {
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-studio-desktop-'));
+  // Osobny katalog danych: lista ostatnich plików i zapamiętane pozycje nie trafiają do prawdziwej instalacji.
+  userData = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-studio-userdata-'));
   file = path.join(dir, 'wniosek.pdf');
   await fs.writeFile(file, await buildInteractiveForm());
 });
@@ -33,6 +36,8 @@ afterEach(async () => {
   await app?.evaluate(({ app: electronApp }) => electronApp.exit(0)).catch(() => undefined);
   app = undefined;
   await fs.rm(dir, { recursive: true, force: true });
+  // Na Windowsie zamknięty Electron jeszcze chwilę trzyma pliki w katalogu danych.
+  await fs.rm(userData, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }).catch(() => undefined);
 });
 
 /**
@@ -98,6 +103,22 @@ describe('aplikacja desktopowa', () => {
     await closed;
     app = undefined;
     expect((await fs.readFile(file)).equals(before)).toBe(true);
+  });
+
+  it('ekran startowy pokazuje ostatnio otwierane pliki i otwiera je na zapamiętanej stronie', async () => {
+    let page = await launch(file);
+    await page.locator('.annotationLayer [name="cena"]').waitFor({ timeout: 30_000 });
+    await page.getByLabel('Numer strony').fill('3');
+    await expect.poll(() => page.getByLabel('Numer strony').inputValue()).toBe('3');
+    await page.waitForTimeout(600);
+    await app.evaluate(({ app: electronApp }) => electronApp.exit(0));
+
+    page = await launch();
+    const recentFile = page.getByRole('navigation', { name: 'Ostatnio otwierane' }).getByRole('button', { name: /wniosek\.pdf/ });
+    await recentFile.waitFor({ timeout: 30_000 });
+    await recentFile.click();
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle()), { timeout: 30_000 }).toBe('wniosek.pdf – PDF Studio');
+    await expect.poll(() => page.getByLabel('Numer strony').inputValue(), { timeout: 15_000 }).toBe('3');
   });
 
   it('bez argumentu pokazuje ekran startowy', async () => {

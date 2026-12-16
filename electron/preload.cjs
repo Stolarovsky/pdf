@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('pdfDesk', {
     return () => window.removeEventListener('pdfdesk-open', listener);
   },
   openDialog: () => ipcRenderer.invoke('pdf:open-dialog'),
+  recentFiles: () => ipcRenderer.invoke('pdf:recent'),
+  openRecent: (filePath) => ipcRenderer.invoke('pdf:open-recent', filePath),
   saveFile: (filePath, bytes) => ipcRenderer.invoke('pdf:save', filePath, bytes),
   saveAsDialog: (suggestedName, bytes) => ipcRenderer.invoke('pdf:save-as', suggestedName, bytes),
   pathForFile: (file) => {

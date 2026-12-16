@@ -223,3 +223,16 @@ button { cursor: pointer; }
 .thumbnail-actions { display: inline-flex; gap: 2px; }
 .delete-page.rotate-page:hover { color: #514dd5; background: #f0efff; }
 .reset-form { display: inline-flex; align-items: center; gap: 5px; }
+.recent-files { margin: 22px auto 6px; text-align: left; }
+.recent-files h2 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--muted, #858c99); font-size: 11px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; }
+.recent-files ul { margin: 0; padding: 0; list-style: none; border: 1px solid #e5e7ec; border-radius: 10px; background: #ffffffb3; overflow: hidden; }
+.recent-files li + li { border-top: 1px solid #eceef2; }
+.recent-files button { width: 100%; display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 9px; padding: 9px 13px; border: 0; color: #333945; background: transparent; text-align: left; font-size: 12px; }
+.recent-files button:hover { background: #f3f2ff; }
+.recent-files button svg { color: #5b57e9; }
+.recent-name { font-weight: 600; white-space: nowrap; }
+.recent-folder { overflow: hidden; color: #9aa0ab; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.dark .recent-files ul { border-color: #343843; background: #22252eaa; }
+.dark .recent-files li + li { border-color: #343843; }
+.dark .recent-files button { color: #e4e6eb; }
+.dark .recent-files button:hover { background: #2c2b4d; }

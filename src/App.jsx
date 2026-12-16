@@ -21,6 +21,18 @@ const closePdf = (pdf) => pdf?.loadingTask?.destroy().catch(() => undefined);
 const isPasswordError = (error) => error?.name === 'PasswordException';
 const message = (error) => (error instanceof Error ? error.message : String(error));
 
+/** Zapamiętana strona i powiększenie dla pliku z dysku (aplikacja desktopowa). */
+const positionKey = (path) => `pdf-position:${path}`;
+function savedPosition(path) {
+  if (!path) return null;
+  try {
+    const value = JSON.parse(localStorage.getItem(positionKey(path)) || 'null');
+    return value && Number.isFinite(value.page) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Otwiera bajty przez PDF.js; przy haśle zwraca { needsPassword } zamiast rzucać. */
 async function loadPdf(bytes, password) {
   try {
@@ -54,6 +66,7 @@ export default function App() {
   const [passwordDialog, setPasswordDialog] = useState(null);
   const [printPreview, setPrintPreview] = useState(false);
   const [hasForm, setHasForm] = useState(false);
+  const [recentFiles, setRecentFiles] = useState([]);
   const [search, setSearch] = useState(null);
   const [defaultApp, setDefaultApp] = useState(null);
   const viewerRef = useRef(null);
@@ -63,6 +76,21 @@ export default function App() {
   dirtyRef.current = dirty;
 
   useEffect(() => { localStorage.setItem('pdf-theme', dark ? 'dark' : 'light'); }, [dark]);
+
+  // Ekran startowy aplikacji desktopowej: lista ostatnio otwieranych plików.
+  useEffect(() => {
+    if (!desktop || doc) return;
+    desktop.recentFiles?.().then(setRecentFiles).catch(() => undefined);
+  }, [doc]);
+
+  // Strona i powiększenie zapamiętywane dla pliku z dysku.
+  useEffect(() => {
+    if (!doc?.path) return undefined;
+    const timer = window.setTimeout(() => {
+      try { localStorage.setItem(positionKey(doc.path), JSON.stringify({ page: pageNumber, scale })); } catch { /* pełna pamięć */ }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [doc?.path, pageNumber, scale]);
 
   // Czy dokument ma pola formularza (przycisk „Wyczyść formularz”).
   useEffect(() => {
@@ -112,7 +140,8 @@ export default function App() {
       }
       setPasswordDialog(null);
       const encryptedWith = password || null;
-      showDocument({ pdf: result.pdf, bytes, name, path, encryptedWith, savePassword: encryptedWith });
+      const position = savedPosition(path);
+      showDocument({ pdf: result.pdf, bytes, name, path, encryptedWith, savePassword: encryptedWith, restoreScale: position?.scale ?? null }, { page: position?.page ?? 1 });
     } catch (openError) {
       console.error('Nie udało się otworzyć pliku PDF:', openError);
       setError('Nie udało się otworzyć pliku. Sprawdź, czy jest poprawnym i nieuszkodzonym PDF-em.');
@@ -126,6 +155,15 @@ export default function App() {
       return;
     }
     await openBytes(new Uint8Array(await file.arrayBuffer()), file.name, desktop?.pathForFile(file) || null);
+  }
+
+  async function openRecent(filePath) {
+    const file = await desktop.openRecent(filePath);
+    if (file) await openBytes(file.bytes, file.name, file.path);
+    else {
+      setError('Nie znaleziono pliku. Mógł zostać przeniesiony albo usunięty.');
+      setRecentFiles(await desktop.recentFiles());
+    }
   }
 
   async function openDialog() {
@@ -207,7 +245,7 @@ export default function App() {
       const bytes = await assemblePages(qpdf, { 'current.pdf': base, ...extraFiles }, pages, passwords);
       const { pdf } = await loadPdf(bytes);
       // Wynik qpdf nie jest zaszyfrowany; hasło zostanie nałożone przy zapisie (savePassword bez zmian).
-      showDocument({ ...current, pdf, bytes, encryptedWith: null }, { keepDirty: true, page: nextPage });
+      showDocument({ ...current, pdf, bytes, encryptedWith: null, restoreScale: viewerRef.current?.scale ?? null }, { keepDirty: true, page: nextPage });
       markDirty(true);
     } catch (layoutError) {
       if (layoutError instanceof PdfPasswordError) throw layoutError;
@@ -375,7 +413,7 @@ export default function App() {
 
   if (!doc) {
     return <div className={dark ? 'app-shell dark' : 'app-shell'} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void openFiles(event.dataTransfer.files); }}>
-      <UploadScreen onFiles={openFiles} onOpenDialog={desktop ? openDialog : null} error={error} defaultApp={defaultAppBanner} />
+      <UploadScreen onFiles={openFiles} onOpenDialog={desktop ? openDialog : null} error={error} defaultApp={defaultAppBanner} recentFiles={recentFiles} onOpenRecent={openRecent} />
       {hiddenInputs}
       {passwordDialogElement}
     </div>;
@@ -450,7 +488,11 @@ export default function App() {
               onPageChange={setPageNumber}
               onScaleChange={setScale}
               onEditorModeChange={setTool}
-              onReady={() => viewerRef.current?.goToPage(pageNumber)}
+              onReady={() => {
+                const restoreScale = docRef.current?.restoreScale;
+                if (restoreScale) viewerRef.current?.setScale(restoreScale);
+                viewerRef.current?.goToPage(pageNumber);
+              }}
             />
           </div>
           {busy && <div className="busy-indicator" role="status">{busy}</div>}

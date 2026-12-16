@@ -8,6 +8,10 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { setDefaultApp, defaultAppStatus } = require('./defaultApp.cjs');
+const recent = require('./recent.cjs');
+
+// Testy: osobny katalog danych (lista ostatnich plików), żeby nie mieszać z prawdziwą instalacją.
+if (process.env.PDF_STUDIO_USER_DATA) app.setPath('userData', process.env.PDF_STUDIO_USER_DATA);
 
 const DIST = path.join(__dirname, '..', 'dist');
 const DEV_URL = process.env.PDF_STUDIO_DEV_URL;
@@ -28,6 +32,7 @@ const windows = new Map();
 
 async function readPdf(filePath) {
   const bytes = new Uint8Array(await fs.readFile(filePath));
+  await recent.remember(filePath);
   return { path: filePath, name: path.basename(filePath), bytes };
 }
 
@@ -213,7 +218,20 @@ function registerIpc() {
     const target = filePath.toLowerCase().endsWith('.pdf') ? filePath : `${filePath}.pdf`;
     await writeAtomically(target, bytes);
     if (state) state.path = target;
+    await recent.remember(target);
     return target;
+  });
+
+  ipcMain.handle('pdf:recent', () => recent.list());
+  ipcMain.handle('pdf:open-recent', async (_event, filePath) => {
+    // Tylko pliki z listy ostatnich: strona nie może prosić o dowolną ścieżkę.
+    if (typeof filePath !== 'string' || !(await recent.contains(filePath))) return null;
+    try {
+      return await readPdf(filePath);
+    } catch {
+      await recent.forget(filePath);
+      return null;
+    }
   });
 
   ipcMain.on('pdf:dirty', (event, dirty) => {
