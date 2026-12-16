@@ -220,3 +220,6 @@ button { cursor: pointer; }
   .print-dialog { flex-direction: column; }
   .print-options { width: auto; flex: 0 0 auto; border-right: 0; border-bottom: 1px solid var(--border); }
 }
+.thumbnail-actions { display: inline-flex; gap: 2px; }
+.delete-page.rotate-page:hover { color: #514dd5; background: #f0efff; }
+.reset-form { display: inline-flex; align-items: center; gap: 5px; }

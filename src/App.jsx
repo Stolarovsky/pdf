@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Eraser, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from 'lucide-react';
 import PdfViewer, { EditorTool } from './viewer/PdfViewer.jsx';
 import { openPdf, pdfjsLib } from './viewer/pdfjs.js';
 import { printDocument } from './viewer/print.js';
@@ -8,7 +8,7 @@ import Toolbar from './components/Toolbar.jsx';
 import UploadScreen from './components/UploadScreen.jsx';
 import PasswordDialog from './components/PasswordDialog.jsx';
 import PrintPreviewDialog from './components/PrintPreviewDialog.jsx';
-import { deletePage, documentPages, insertPages, movePage } from './engine/pages.js';
+import { deletePage, documentPages, insertPages, movePage, rotatePage } from './engine/pages.js';
 import { assemblePages, blankPdf, decryptPdf, encryptPdf, getQpdf, PdfPasswordError } from './engine/qpdf.js';
 import { desktop, downloadBytes, isPdfFile } from './desktop.js';
 import { installAutomation } from './automation.js';
@@ -53,6 +53,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [passwordDialog, setPasswordDialog] = useState(null);
   const [printPreview, setPrintPreview] = useState(false);
+  const [hasForm, setHasForm] = useState(false);
   const [search, setSearch] = useState(null);
   const [defaultApp, setDefaultApp] = useState(null);
   const viewerRef = useRef(null);
@@ -62,6 +63,22 @@ export default function App() {
   dirtyRef.current = dirty;
 
   useEffect(() => { localStorage.setItem('pdf-theme', dark ? 'dark' : 'light'); }, [dark]);
+
+  // Czy dokument ma pola formularza (przycisk „Wyczyść formularz”).
+  useEffect(() => {
+    let active = true;
+    setHasForm(false);
+    doc?.pdf.getFieldObjects()
+      // PDF.js 6 zwraca Map (nazwa pola → obiekty pól), starsze wersje zwykły obiekt.
+      .then((fields) => { if (active) setHasForm(Boolean(fields && (fields.size ?? Object.keys(fields).length))); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [doc?.pdf]);
+
+  async function resetForm() {
+    if (!window.confirm('Wyczyścić wszystkie pola formularza? Wpisane wartości zostaną usunięte (do czasu zapisu plik się nie zmienia).')) return;
+    await viewerRef.current?.resetForm();
+  }
 
   const markDirty = useCallback((value) => {
     setDirty(value);
@@ -411,12 +428,14 @@ export default function App() {
           onSelect={(number) => viewerRef.current?.goToPage(number)}
           onDelete={(number) => relayout((pages) => deletePage(pages, number - 1), {}, {}, Math.max(1, Math.min(pageNumber, doc.pdf.numPages - 1)))}
           onMove={(from, to) => relayout((pages) => movePage(pages, from - 1, to - 1), {}, {}, to)}
+          onRotate={(number) => relayout((pages) => rotatePage(pages, number - 1, 90), {}, {}, number)}
         />}
         <section className="workspace">
           <div className="workspace-bar">
             <button className="icon-button" onClick={() => setSidebarOpen((value) => !value)} title={sidebarOpen ? 'Ukryj miniatury' : 'Pokaż miniatury'} aria-label={sidebarOpen ? 'Ukryj miniatury' : 'Pokaż miniatury'}>{sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
             <span className="workspace-separator" />
             <span>{isXfa ? 'Formularz XFA' : tool === EditorTool.NONE ? 'Wypełnianie formularza' : 'Adnotacje: kliknij na stronie'}</span>
+            {hasForm && !isXfa && <button type="button" className="edit-tool reset-form" onClick={resetForm} title="Przywraca wartości domyślne wszystkich pól"><Eraser size={13} /> Wyczyść formularz</button>}
             {search !== null && <form className="search-bar" onSubmit={(event) => { event.preventDefault(); viewerRef.current?.find(search, { again: true }); }}>
               <input autoFocus aria-label="Szukaj w dokumencie" placeholder="Szukaj w dokumencie" value={search} onChange={(event) => { setSearch(event.target.value); viewerRef.current?.find(event.target.value); }} onKeyDown={(event) => { if (event.key === 'Escape') { setSearch(null); viewerRef.current?.find(''); } }} />
               <button type="button" className="icon-button" aria-label="Poprzedni wynik" onClick={() => viewerRef.current?.find(search, { again: true, previous: true })}><ChevronUp size={15} /></button>

@@ -147,6 +147,29 @@ describe('formularz interaktywny (AcroForm + JavaScript)', () => {
     expect(Number(pdf.getForm().getTextField('suma').getText())).toBe(20);
   });
 
+  it('„Wyczyść formularz” przywraca wartości domyślne (po potwierdzeniu)', async () => {
+    await typeInto('cena', '12.5');
+    await field('zgoda').check();
+    await field('kraj').selectOption('Niemcy');
+    await page.getByRole('button', { name: 'Wyczyść formularz' }).click();
+    await expect.poll(() => dialogs.some((text) => text.includes('Wyczyścić wszystkie pola'))).toBe(true);
+    await expect.poll(() => field('cena').inputValue()).toBe('');
+    expect(await field('zgoda').isChecked()).toBe(false);
+    await expect.poll(() => field('kraj').inputValue()).toBe('Polska');
+  });
+
+  it('obraca stronę i zachowuje wpisane wartości', async () => {
+    await typeInto('cena', '5');
+    await page.getByRole('button', { name: 'Obróć stronę 1' }).click();
+    // Po przebudowie miniatura pierwszej strony jest pozioma.
+    await expect.poll(() => page.locator('.thumbnail-canvas').first().evaluate((canvas) => canvas.width > canvas.height), { timeout: 20_000 }).toBe(true);
+    await field('cena').waitFor();
+    await expect.poll(() => field('cena').inputValue()).toBe('5.00');
+    const pdf = await PDFDocument.load(await downloadSaved());
+    expect(pdf.getPage(0).getRotation().angle).toBe(90);
+    expect(Number(pdf.getForm().getTextField('cena').getText())).toBe(5);
+  });
+
   it('wstawia pustą stronę i strony z innego PDF', async () => {
     await page.getByRole('button', { name: 'Wstaw pustą stronę' }).click();
     await expect.poll(() => page.locator('.thumbnail-item').count()).toBe(4);

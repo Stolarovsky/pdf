@@ -62,3 +62,16 @@ describe('qpdfPagesArgs', () => {
     expect(() => qpdfPagesArgs([])).toThrow('Brak stron');
   });
 });
+
+describe('rotatePage', () => {
+  it('dodaje obrót do strony i zapisuje go w argumentach qpdf według numeru strony wynikowej', async () => {
+    const { rotatePage, qpdfPagesArgs, documentPages: pagesOf, movePage: move } = await import('../../src/engine/pages.js');
+    let pages = rotatePage(pagesOf(3), 1, 90);
+    expect(pages[1]).toEqual({ file: 'current.pdf', page: 2, rotate: 90 });
+    pages = rotatePage(pages, 1, 270);
+    expect(pages[1]).toEqual({ file: 'current.pdf', page: 2 });
+    pages = move(rotatePage(pagesOf(3), 2, -90), 2, 0);
+    expect(qpdfPagesArgs(pages)).toContain('--rotate=+270:1');
+    expect(() => rotatePage(pagesOf(1), 0, 45)).toThrow(/90/);
+  });
+});
