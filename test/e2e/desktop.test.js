@@ -87,19 +87,19 @@ describe('aplikacja desktopowa', () => {
     await typeField(page, 'uwagi', 'zmiana');
     await expect.poll(() => page.locator('.status-bar').textContent()).toContain('Niezapisane zmiany');
 
-    await app.evaluate(({ dialog }) => {
-      globalThis.asked = [];
-      dialog.showMessageBox = async (_win, options) => { globalThis.asked.push(options.message); return { response: 2 }; };
-    });
+    // Pytanie w oknie aplikacji (nie systemowe). „Anuluj” zostawia okno.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-    await expect.poll(() => app.evaluate(() => globalThis.asked)).toEqual(['Zapisać zmiany w „wniosek.pdf”?']);
+    const question = page.getByRole('alertdialog', { name: 'Zapisać zmiany w „wniosek.pdf”?' });
+    await question.waitFor();
+    await question.getByRole('button', { name: 'Anuluj' }).click();
+    await expect.poll(() => question.count()).toBe(0);
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
 
     // „Nie zapisuj”: okno się zamyka, plik bez zmian.
     const before = await fs.readFile(file);
-    await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
     const closed = app.waitForEvent('close');
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await question.getByRole('button', { name: 'Nie zapisuj' }).click();
     await closed;
     app = undefined;
     expect((await fs.readFile(file)).equals(before)).toBe(true);
@@ -119,6 +119,26 @@ describe('aplikacja desktopowa', () => {
     await recentFile.click();
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle()), { timeout: 30_000 }).toBe('wniosek.pdf – PDF Studio');
     await expect.poll(() => page.getByLabel('Numer strony').inputValue(), { timeout: 15_000 }).toBe('3');
+  });
+
+  it('zamknięcie przejrzanego, niezmienionego formularza nie pyta o zapis', async () => {
+    const page = await launch(file);
+    await page.locator('.annotationLayer [name="cena"]').waitFor({ timeout: 30_000 });
+    await page.locator('[data-scripting="ready"]').waitFor();
+    // Przewinięcie przez wszystkie strony: PDF.js zapisuje wtedy do storage nieruszone wartości pól.
+    for (const number of ['2', '3', '1']) {
+      await page.getByLabel('Numer strony').fill(number);
+      await page.getByLabel('Numer strony').press('Enter');
+      await page.waitForTimeout(400);
+    }
+    await page.locator('.annotationLayer [name="uwagi"]').click();
+    await page.locator('.pdf-viewer-container').click({ position: { x: 5, y: 5 } });
+    await page.waitForTimeout(400);
+    expect(await page.locator('.status-bar').textContent()).toContain('Zapisano');
+    const closed = app.waitForEvent('close');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await closed;
+    app = undefined;
   });
 
   it('bez argumentu pokazuje ekran startowy', async () => {

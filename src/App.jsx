@@ -8,10 +8,12 @@ import Toolbar from './components/Toolbar.jsx';
 import UploadScreen from './components/UploadScreen.jsx';
 import PasswordDialog from './components/PasswordDialog.jsx';
 import PrintPreviewDialog from './components/PrintPreviewDialog.jsx';
+import ConfirmDialog from './components/ConfirmDialog.jsx';
 import { deletePage, documentPages, insertPages, movePage, rotatePage } from './engine/pages.js';
 import { assemblePages, blankPdf, decryptPdf, encryptPdf, getQpdf, PdfPasswordError } from './engine/qpdf.js';
 import { desktop, downloadBytes, isPdfFile } from './desktop.js';
 import { installAutomation } from './automation.js';
+import { createChangeTracker } from './viewer/formChanges.js';
 
 const { AnnotationEditorParamsType } = pdfjsLib;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
@@ -67,11 +69,16 @@ export default function App() {
   const [printPreview, setPrintPreview] = useState(false);
   const [hasForm, setHasForm] = useState(false);
   const [recentFiles, setRecentFiles] = useState([]);
+  const [question, setQuestion] = useState(null);
   const [search, setSearch] = useState(null);
   const [defaultApp, setDefaultApp] = useState(null);
   const viewerRef = useRef(null);
   const docRef = useRef(null);
   const dirtyRef = useRef(false);
+  // Zmiany stron i hasła (zawsze „niezapisane” do zapisu) oraz porównanie wartości formularza z plikiem.
+  const structuralChangeRef = useRef(false);
+  const trackerRef = useRef(null);
+  const checkTimerRef = useRef(0);
   docRef.current = doc;
   dirtyRef.current = dirty;
 
@@ -103,20 +110,62 @@ export default function App() {
     return () => { active = false; };
   }, [doc?.pdf]);
 
+  /** Pytanie w oknie aplikacji; zwraca wartość wybranego przycisku. */
+  const ask = useCallback((options) => new Promise((resolve) => setQuestion({ ...options, resolve })), []);
+  const answerQuestion = useCallback((value) => {
+    setQuestion((current) => {
+      current?.resolve(value);
+      return null;
+    });
+  }, []);
+
   async function resetForm() {
-    if (!window.confirm('Wyczyścić wszystkie pola formularza? Wpisane wartości zostaną usunięte (do czasu zapisu plik się nie zmienia).')) return;
+    const answer = await ask({
+      icon: 'eraser',
+      title: 'Wyczyścić formularz?',
+      message: 'Wszystkie wpisane wartości zostaną usunięte. Plik na dysku zmieni się dopiero po zapisie.',
+      actions: [{ value: 'cancel', label: 'Anuluj' }, { value: 'reset', label: 'Wyczyść', primary: true, danger: true }],
+      cancel: 'cancel',
+    });
+    if (answer !== 'reset') return;
     await viewerRef.current?.resetForm();
   }
 
-  const markDirty = useCallback((value) => {
+  const applyDirty = useCallback((value) => {
     setDirty(value);
-    desktop?.setDirty(value);
+    if (dirtyRef.current !== value) desktop?.setDirty(value);
+    dirtyRef.current = value;
   }, []);
+
+  /** true: zmiana struktury (strony, hasło). false: po zapisie, bieżący stan staje się punktem odniesienia. */
+  const markDirty = useCallback((value) => {
+    structuralChangeRef.current = value;
+    if (!value) trackerRef.current?.markSaved();
+    applyDirty(value);
+  }, [applyDirty]);
+
+  /** Po każdej zmianie w storage: czy wartości faktycznie różnią się od pliku (PDF.js zapisuje też nieruszone pola). */
+  const scheduleChangeCheck = useCallback(() => {
+    window.clearTimeout(checkTimerRef.current);
+    checkTimerRef.current = window.setTimeout(async () => {
+      const tracker = trackerRef.current;
+      if (!tracker || structuralChangeRef.current) return;
+      const changed = await tracker.hasChanges().catch(() => true);
+      if (trackerRef.current === tracker && !structuralChangeRef.current) applyDirty(changed);
+    }, 120);
+  }, [applyDirty]);
 
   /** Ustawia nowy dokument; poprzedni jest zamykany. */
   const showDocument = useCallback((next, { keepDirty = false, page = 1 } = {}) => {
     const previous = docRef.current;
-    next.pdf.annotationStorage.onSetModified = () => markDirty(true);
+    const storage = next.pdf.annotationStorage;
+    trackerRef.current = createChangeTracker(next.pdf);
+    // onSetModified przychodzi tylko przy pierwszej zmianie, dlatego sprawdzamy po każdym zapisie do storage.
+    for (const method of ['setValue', 'remove']) {
+      const original = storage[method].bind(storage);
+      storage[method] = (...args) => { const result = original(...args); scheduleChangeCheck(); return result; };
+    }
+    storage.onSetModified = scheduleChangeCheck;
     setDoc(next);
     setPageNumber(Math.min(page, next.pdf.numPages));
     setTool(EditorTool.NONE);
@@ -124,10 +173,21 @@ export default function App() {
     setError('');
     desktop?.setTitle(next.name);
     if (previous && previous.pdf !== next.pdf) window.setTimeout(() => closePdf(previous.pdf), 0);
-  }, [markDirty]);
+  }, [markDirty, scheduleChangeCheck]);
+
+  // Przesunięcie lub zmiana adnotacji nie zawsze przechodzi przez storage.setValue: sprawdzenie po każdej akcji.
+  useEffect(() => {
+    if (!doc) return undefined;
+    window.addEventListener('pointerup', scheduleChangeCheck, true);
+    window.addEventListener('keyup', scheduleChangeCheck, true);
+    return () => {
+      window.removeEventListener('pointerup', scheduleChangeCheck, true);
+      window.removeEventListener('keyup', scheduleChangeCheck, true);
+    };
+  }, [doc, scheduleChangeCheck]);
 
   const openBytes = useCallback(async (bytes, name, path = null, password = '', confirmed = false) => {
-    if (!confirmed && dirtyRef.current && !(await confirmDiscard())) return;
+    if (!confirmed && dirtyRef.current && !(await confirmDiscardRef.current())) return;
     try {
       const result = await loadPdf(bytes, password);
       if (result.needsPassword) {
@@ -225,12 +285,31 @@ export default function App() {
     }
   }
 
+  /** Czy są zmiany do zapisania, sprawdzone teraz (bez czekania na opóźnione sprawdzenie). */
+  async function hasUnsavedChanges() {
+    if (!docRef.current) return false;
+    if (structuralChangeRef.current) return true;
+    window.clearTimeout(checkTimerRef.current);
+    const changed = trackerRef.current ? await trackerRef.current.hasChanges().catch(() => true) : dirtyRef.current;
+    applyDirty(changed);
+    return changed;
+  }
+
+  /** Zapisz / Nie zapisuj / Anuluj. Zwraca true, gdy można zamknąć lub zastąpić dokument. */
   async function confirmDiscard() {
-    if (!desktop) return window.confirm('Dokument ma niezapisane zmiany. Odrzucić je?');
-    const answer = await desktop.confirmUnsaved(docRef.current?.name || 'dokument');
+    if (!(await hasUnsavedChanges())) return true;
+    const answer = await ask({
+      icon: 'save',
+      title: `Zapisać zmiany w „${docRef.current?.name || 'dokument'}”?`,
+      message: 'Jeśli nie zapiszesz, zmiany zostaną utracone.',
+      actions: [{ value: 'discard', label: 'Nie zapisuj' }, { value: 'cancel', label: 'Anuluj' }, { value: 'save', label: 'Zapisz', primary: true }],
+      cancel: 'cancel',
+    });
     if (answer === 'save') return save(false);
     return answer === 'discard';
   }
+  const confirmDiscardRef = useRef(confirmDiscard);
+  confirmDiscardRef.current = confirmDiscard;
 
   /** Zmienia układ stron (qpdf) z zachowaniem pól formularza, ich skryptów i wpisanych wartości. */
   async function relayout(buildPages, extraFiles = {}, extraPasswords = {}, nextPage = pageNumber) {
@@ -358,10 +437,11 @@ export default function App() {
       if (name !== 'open' && !docRef.current) return;
       void commands.current[name]?.();
     });
-    const offSave = desktop.onSaveRequest(() => save(false));
+    // Zamknięcie okna z niezapisanymi zmianami: pytanie w oknie aplikacji, odpowiedź wraca do procesu głównego.
+    const offClose = desktop.onCloseRequest(() => confirmDiscardRef.current());
     desktop.ready();
     desktop.defaultAppStatus().then(setDefaultApp).catch(() => undefined);
-    return () => { offOpen(); offMenu(); offSave(); };
+    return () => { offOpen(); offMenu(); offClose(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -390,6 +470,7 @@ export default function App() {
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('beforeunload', beforeUnload); };
   }, []);
 
+  const questionElement = question && <ConfirmDialog {...question} onAnswer={answerQuestion} />;
   const passwordDialogElement = passwordDialog && <PasswordDialog
     mode={passwordDialog.mode}
     error={passwordDialog.error}
@@ -416,6 +497,7 @@ export default function App() {
       <UploadScreen onFiles={openFiles} onOpenDialog={desktop ? openDialog : null} error={error} defaultApp={defaultAppBanner} recentFiles={recentFiles} onOpenRecent={openRecent} />
       {hiddenInputs}
       {passwordDialogElement}
+      {questionElement}
     </div>;
   }
 
@@ -502,6 +584,7 @@ export default function App() {
       </div>
       {hiddenInputs}
       {passwordDialogElement}
+      {questionElement}
       {printPreview && <PrintPreviewDialog
         pdfDocument={doc.pdf}
         currentPage={pageNumber}
