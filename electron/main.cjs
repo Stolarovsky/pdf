@@ -46,6 +46,8 @@ function createWindow(filePath = null) {
     minWidth: 720,
     minHeight: 500,
     title: 'PDF Studio',
+    // Ikona okna (Linux; na Windows okno bierze ikonę z pliku .exe).
+    icon: path.join(DIST, 'icon.png'),
     backgroundColor: '#f7f8fa',
     show: false,
     webPreferences: {

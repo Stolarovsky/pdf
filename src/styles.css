@@ -19,7 +19,7 @@ button { cursor: pointer; }
 .upload-page { min-height: 100vh; display: flex; flex-direction: column; background: radial-gradient(ellipse at 50% 37%, #fff 0%, #f8f9fc 62%, #f4f6fa 100%); }
 .landing-header { height: 76px; padding: 0 6.2%; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e9ebf0; }
 .brand { display: flex; align-items: center; gap: 10px; color: #252b36; text-decoration: none; font-family: Manrope, sans-serif; font-size: 19px; font-weight: 800; letter-spacing: -.7px; }
-.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; color: #fff; background: #5854e8; border-radius: 10px; }
+.brand-mark { width: 34px; height: 34px; display: block; }
 .brand-light { font-weight: 500; color: #777e8d; }
 .privacy-badge { display: inline-flex; align-items: center; gap: 7px; color: #737b89; font-size: 12px; }
 .privacy-badge svg { color: #37a57b; }

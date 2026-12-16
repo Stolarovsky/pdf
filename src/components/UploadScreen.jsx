@@ -10,7 +10,7 @@ export default function UploadScreen({ onFiles, onOpenDialog, error, defaultApp 
     <main className="upload-page">
       <header className="landing-header">
         <a className="brand" href="#" aria-label="PDF Studio">
-          <span className="brand-mark"><Layers3 size={20} /></span>
+          <img className="brand-mark" src="./icon.svg" alt="" width="34" height="34" />
           <span>PDF<span className="brand-light">Studio</span></span>
         </a>
         <span className="privacy-badge"><ShieldCheck size={15} /> Pliki pozostają na Twoim urządzeniu</span>
