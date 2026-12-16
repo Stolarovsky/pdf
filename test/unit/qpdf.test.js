@@ -82,3 +82,13 @@ describe('hasła', () => {
     await expect(encryptPdf(qpdf, form, '')).rejects.toThrow('Podaj hasło');
   });
 });
+
+describe('obracanie stron (qpdf)', () => {
+  it('obraca wybraną stronę po złożeniu i zachowuje formularz', async () => {
+    const { rotatePage } = await import('../../src/engine/pages.js');
+    const out = await assemblePages(qpdf, { 'current.pdf': form }, rotatePage(documentPages(3), 0, 90));
+    const pdf = await PDFDocument.load(out);
+    expect(pdf.getPages().map((page) => page.getRotation().angle)).toEqual([90, 0, 0]);
+    expect(await fieldNames(out)).toContain('cena');
+  });
+});

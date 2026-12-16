@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Eraser, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from 'lucide-react';
 import PdfViewer, { EditorTool } from './viewer/PdfViewer.jsx';
 import { openPdf, pdfjsLib } from './viewer/pdfjs.js';
 import { printDocument } from './viewer/print.js';
@@ -7,9 +7,11 @@ import ThumbnailSidebar from './components/ThumbnailSidebar.jsx';
 import Toolbar from './components/Toolbar.jsx';
 import UploadScreen from './components/UploadScreen.jsx';
 import PasswordDialog from './components/PasswordDialog.jsx';
-import { deletePage, documentPages, insertPages, movePage } from './engine/pages.js';
+import PrintPreviewDialog from './components/PrintPreviewDialog.jsx';
+import { deletePage, documentPages, insertPages, movePage, rotatePage } from './engine/pages.js';
 import { assemblePages, blankPdf, decryptPdf, encryptPdf, getQpdf, PdfPasswordError } from './engine/qpdf.js';
 import { desktop, downloadBytes, isPdfFile } from './desktop.js';
+import { installAutomation } from './automation.js';
 
 const { AnnotationEditorParamsType } = pdfjsLib;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
@@ -18,6 +20,18 @@ const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2
 const closePdf = (pdf) => pdf?.loadingTask?.destroy().catch(() => undefined);
 const isPasswordError = (error) => error?.name === 'PasswordException';
 const message = (error) => (error instanceof Error ? error.message : String(error));
+
+/** Zapamiętana strona i powiększenie dla pliku z dysku (aplikacja desktopowa). */
+const positionKey = (path) => `pdf-position:${path}`;
+function savedPosition(path) {
+  if (!path) return null;
+  try {
+    const value = JSON.parse(localStorage.getItem(positionKey(path)) || 'null');
+    return value && Number.isFinite(value.page) ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Otwiera bajty przez PDF.js; przy haśle zwraca { needsPassword } zamiast rzucać. */
 async function loadPdf(bytes, password) {
@@ -50,6 +64,9 @@ export default function App() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [passwordDialog, setPasswordDialog] = useState(null);
+  const [printPreview, setPrintPreview] = useState(false);
+  const [hasForm, setHasForm] = useState(false);
+  const [recentFiles, setRecentFiles] = useState([]);
   const [search, setSearch] = useState(null);
   const [defaultApp, setDefaultApp] = useState(null);
   const viewerRef = useRef(null);
@@ -59,6 +76,37 @@ export default function App() {
   dirtyRef.current = dirty;
 
   useEffect(() => { localStorage.setItem('pdf-theme', dark ? 'dark' : 'light'); }, [dark]);
+
+  // Ekran startowy aplikacji desktopowej: lista ostatnio otwieranych plików.
+  useEffect(() => {
+    if (!desktop || doc) return;
+    desktop.recentFiles?.().then(setRecentFiles).catch(() => undefined);
+  }, [doc]);
+
+  // Strona i powiększenie zapamiętywane dla pliku z dysku.
+  useEffect(() => {
+    if (!doc?.path) return undefined;
+    const timer = window.setTimeout(() => {
+      try { localStorage.setItem(positionKey(doc.path), JSON.stringify({ page: pageNumber, scale })); } catch { /* pełna pamięć */ }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [doc?.path, pageNumber, scale]);
+
+  // Czy dokument ma pola formularza (przycisk „Wyczyść formularz”).
+  useEffect(() => {
+    let active = true;
+    setHasForm(false);
+    doc?.pdf.getFieldObjects()
+      // PDF.js 6 zwraca Map (nazwa pola → obiekty pól), starsze wersje zwykły obiekt.
+      .then((fields) => { if (active) setHasForm(Boolean(fields && (fields.size ?? Object.keys(fields).length))); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [doc?.pdf]);
+
+  async function resetForm() {
+    if (!window.confirm('Wyczyścić wszystkie pola formularza? Wpisane wartości zostaną usunięte (do czasu zapisu plik się nie zmienia).')) return;
+    await viewerRef.current?.resetForm();
+  }
 
   const markDirty = useCallback((value) => {
     setDirty(value);
@@ -92,7 +140,8 @@ export default function App() {
       }
       setPasswordDialog(null);
       const encryptedWith = password || null;
-      showDocument({ pdf: result.pdf, bytes, name, path, encryptedWith, savePassword: encryptedWith });
+      const position = savedPosition(path);
+      showDocument({ pdf: result.pdf, bytes, name, path, encryptedWith, savePassword: encryptedWith, restoreScale: position?.scale ?? null }, { page: position?.page ?? 1 });
     } catch (openError) {
       console.error('Nie udało się otworzyć pliku PDF:', openError);
       setError('Nie udało się otworzyć pliku. Sprawdź, czy jest poprawnym i nieuszkodzonym PDF-em.');
@@ -106,6 +155,15 @@ export default function App() {
       return;
     }
     await openBytes(new Uint8Array(await file.arrayBuffer()), file.name, desktop?.pathForFile(file) || null);
+  }
+
+  async function openRecent(filePath) {
+    const file = await desktop.openRecent(filePath);
+    if (file) await openBytes(file.bytes, file.name, file.path);
+    else {
+      setError('Nie znaleziono pliku. Mógł zostać przeniesiony albo usunięty.');
+      setRecentFiles(await desktop.recentFiles());
+    }
   }
 
   async function openDialog() {
@@ -187,7 +245,7 @@ export default function App() {
       const bytes = await assemblePages(qpdf, { 'current.pdf': base, ...extraFiles }, pages, passwords);
       const { pdf } = await loadPdf(bytes);
       // Wynik qpdf nie jest zaszyfrowany; hasło zostanie nałożone przy zapisie (savePassword bez zmian).
-      showDocument({ ...current, pdf, bytes, encryptedWith: null }, { keepDirty: true, page: nextPage });
+      showDocument({ ...current, pdf, bytes, encryptedWith: null, restoreScale: viewerRef.current?.scale ?? null }, { keepDirty: true, page: nextPage });
       markDirty(true);
     } catch (layoutError) {
       if (layoutError instanceof PdfPasswordError) throw layoutError;
@@ -231,13 +289,24 @@ export default function App() {
     }
   }
 
+  /** Ctrl+P: najpierw podgląd wydruku. Skrypty WillPrint działają przed podglądem, żeby pokazywał to, co wyjdzie z drukarki. */
   async function print() {
-    if (!docRef.current) return;
+    if (!docRef.current || busy) return;
+    viewerRef.current?.commitActiveField();
+    // Zatwierdzenie pola uruchamia formatowanie i przeliczenia w piaskownicy skryptów.
+    await new Promise((resolve) => window.setTimeout(resolve, 60));
+    await viewerRef.current?.willPrint();
+    setPrintPreview(true);
+  }
+
+  async function printSelected(options) {
+    setPrintPreview(false);
     setBusy('Przygotowanie wydruku…');
     try {
-      viewerRef.current?.commitActiveField();
-      await viewerRef.current?.willPrint();
-      await printDocument(docRef.current.pdf);
+      await printDocument(docRef.current.pdf, {
+        ...options,
+        onProgress: (done, total) => setBusy(`Przygotowanie wydruku… ${done}/${total}`),
+      });
       await viewerRef.current?.didPrint();
     } catch (printError) {
       setError(`Nie udało się wydrukować: ${message(printError)}`);
@@ -296,6 +365,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Interfejs dla CLI (tylko z parametrem ?automation w adresie).
+  useEffect(() => installAutomation({
+    getDocument: () => docRef.current?.pdf ?? null,
+    goToPage: (number) => viewerRef.current?.goToPage(number),
+    currentBytes: () => currentBytes(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+
   useEffect(() => {
     if (desktop) return undefined;
     const onKey = (event) => {
@@ -336,7 +413,7 @@ export default function App() {
 
   if (!doc) {
     return <div className={dark ? 'app-shell dark' : 'app-shell'} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void openFiles(event.dataTransfer.files); }}>
-      <UploadScreen onFiles={openFiles} onOpenDialog={desktop ? openDialog : null} error={error} defaultApp={defaultAppBanner} />
+      <UploadScreen onFiles={openFiles} onOpenDialog={desktop ? openDialog : null} error={error} defaultApp={defaultAppBanner} recentFiles={recentFiles} onOpenRecent={openRecent} />
       {hiddenInputs}
       {passwordDialogElement}
     </div>;
@@ -389,12 +466,14 @@ export default function App() {
           onSelect={(number) => viewerRef.current?.goToPage(number)}
           onDelete={(number) => relayout((pages) => deletePage(pages, number - 1), {}, {}, Math.max(1, Math.min(pageNumber, doc.pdf.numPages - 1)))}
           onMove={(from, to) => relayout((pages) => movePage(pages, from - 1, to - 1), {}, {}, to)}
+          onRotate={(number) => relayout((pages) => rotatePage(pages, number - 1, 90), {}, {}, number)}
         />}
         <section className="workspace">
           <div className="workspace-bar">
             <button className="icon-button" onClick={() => setSidebarOpen((value) => !value)} title={sidebarOpen ? 'Ukryj miniatury' : 'Pokaż miniatury'} aria-label={sidebarOpen ? 'Ukryj miniatury' : 'Pokaż miniatury'}>{sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
             <span className="workspace-separator" />
             <span>{isXfa ? 'Formularz XFA' : tool === EditorTool.NONE ? 'Wypełnianie formularza' : 'Adnotacje: kliknij na stronie'}</span>
+            {hasForm && !isXfa && <button type="button" className="edit-tool reset-form" onClick={resetForm} title="Przywraca wartości domyślne wszystkich pól"><Eraser size={13} /> Wyczyść formularz</button>}
             {search !== null && <form className="search-bar" onSubmit={(event) => { event.preventDefault(); viewerRef.current?.find(search, { again: true }); }}>
               <input autoFocus aria-label="Szukaj w dokumencie" placeholder="Szukaj w dokumencie" value={search} onChange={(event) => { setSearch(event.target.value); viewerRef.current?.find(event.target.value); }} onKeyDown={(event) => { if (event.key === 'Escape') { setSearch(null); viewerRef.current?.find(''); } }} />
               <button type="button" className="icon-button" aria-label="Poprzedni wynik" onClick={() => viewerRef.current?.find(search, { again: true, previous: true })}><ChevronUp size={15} /></button>
@@ -409,7 +488,11 @@ export default function App() {
               onPageChange={setPageNumber}
               onScaleChange={setScale}
               onEditorModeChange={setTool}
-              onReady={() => viewerRef.current?.goToPage(pageNumber)}
+              onReady={() => {
+                const restoreScale = docRef.current?.restoreScale;
+                if (restoreScale) viewerRef.current?.setScale(restoreScale);
+                viewerRef.current?.goToPage(pageNumber);
+              }}
             />
           </div>
           {busy && <div className="busy-indicator" role="status">{busy}</div>}
@@ -419,6 +502,12 @@ export default function App() {
       </div>
       {hiddenInputs}
       {passwordDialogElement}
+      {printPreview && <PrintPreviewDialog
+        pdfDocument={doc.pdf}
+        currentPage={pageNumber}
+        onPrint={printSelected}
+        onCancel={() => setPrintPreview(false)}
+      />}
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { chromium } from 'playwright';
 import { preview } from 'vite';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { buildInteractiveForm, buildPlain } from '../fixtures/buildFixtures.mjs';
+import { buildCombForm, buildInteractiveForm, buildPlain } from '../fixtures/buildFixtures.mjs';
 
 /**
  * Test „czy to naprawdę działa jak w Acrobacie”: skrypty z PDF muszą się wykonać w aplikacji
@@ -147,6 +147,29 @@ describe('formularz interaktywny (AcroForm + JavaScript)', () => {
     expect(Number(pdf.getForm().getTextField('suma').getText())).toBe(20);
   });
 
+  it('„Wyczyść formularz” przywraca wartości domyślne (po potwierdzeniu)', async () => {
+    await typeInto('cena', '12.5');
+    await field('zgoda').check();
+    await field('kraj').selectOption('Niemcy');
+    await page.getByRole('button', { name: 'Wyczyść formularz' }).click();
+    await expect.poll(() => dialogs.some((text) => text.includes('Wyczyścić wszystkie pola'))).toBe(true);
+    await expect.poll(() => field('cena').inputValue()).toBe('');
+    expect(await field('zgoda').isChecked()).toBe(false);
+    await expect.poll(() => field('kraj').inputValue()).toBe('Polska');
+  });
+
+  it('obraca stronę i zachowuje wpisane wartości', async () => {
+    await typeInto('cena', '5');
+    await page.getByRole('button', { name: 'Obróć stronę 1' }).click();
+    // Po przebudowie miniatura pierwszej strony jest pozioma.
+    await expect.poll(() => page.locator('.thumbnail-canvas').first().evaluate((canvas) => canvas.width > canvas.height), { timeout: 20_000 }).toBe(true);
+    await field('cena').waitFor();
+    await expect.poll(() => field('cena').inputValue()).toBe('5.00');
+    const pdf = await PDFDocument.load(await downloadSaved());
+    expect(pdf.getPage(0).getRotation().angle).toBe(90);
+    expect(Number(pdf.getForm().getTextField('cena').getText())).toBe(5);
+  });
+
   it('wstawia pustą stronę i strony z innego PDF', async () => {
     await page.getByRole('button', { name: 'Wstaw pustą stronę' }).click();
     await expect.poll(() => page.locator('.thumbnail-item').count()).toBe(4);
@@ -172,6 +195,74 @@ describe('formularz interaktywny (AcroForm + JavaScript)', () => {
     await page.locator('#pdf-password').fill('tajne123');
     await page.getByRole('dialog').getByRole('button', { name: 'Otwórz' }).click();
     await expect.poll(() => field('cena').inputValue()).toBe('3.00');
+  });
+});
+
+describe('pola z kratkami (comb)', () => {
+  beforeEach(async () => {
+    await openFixture(await buildCombForm(), 'kratki.pdf');
+    await field('nazwisko').waitFor();
+    await page.locator('[data-scripting="ready"]').waitFor();
+  });
+
+  it('przed kliknięciem pokazuje sformatowaną wartość z odstępami między słowami', async () => {
+    await expect.poll(() => field('nazwisko').inputValue()).toBe('JAN KOWALSKI');
+    await field('nazwisko').click();
+    await expect.poll(() => field('nazwisko').inputValue()).toBe('Jan Kowalski');
+    await page.keyboard.press('Tab');
+    await expect.poll(() => field('nazwisko').inputValue()).toBe('JAN KOWALSKI');
+  });
+
+  it('po wpisaniu wszystkich znaków tekst nie przesuwa się względem kratek', async () => {
+    await field('kod').click();
+    await page.keyboard.type('ab1234', { delay: 20 });
+    await expect.poll(() => field('kod').inputValue()).toBe('ab1234');
+    expect(await field('kod').evaluate((element) => element.scrollLeft)).toBe(0);
+    // Kliknięcie obok pola: Tab z ostatniego pola wychodzi poza stronę, a wtedy PDF.js celowo nie zatwierdza.
+    const box = await page.locator('.pdfViewer .page').first().boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(() => field('kod').inputValue()).toBe('AB1234');
+  });
+});
+
+describe('podgląd wydruku', () => {
+  beforeEach(async () => {
+    await openFixture(await buildCombForm(), 'kratki.pdf');
+    await field('kod').waitFor();
+    await page.locator('[data-scripting="ready"]').waitFor();
+    // Zamiast systemowego okna drukowania: zapamiętaj, ile stron trafiło do wydruku i co na nich jest.
+    await page.evaluate(() => {
+      window.print = () => {
+        const images = [...document.querySelectorAll('#print-container img')];
+        window.printed = { pages: images.length, style: [...document.head.querySelectorAll('style')].map((s) => s.textContent).join('\n') };
+      };
+    });
+  });
+
+  it('Ctrl+P otwiera podgląd z wypełnionymi polami, potem drukuje wybrane strony', async () => {
+    await field('kod').click();
+    await page.keyboard.type('xy99');
+    await page.keyboard.press('Control+p');
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor();
+    // Pole zostało zatwierdzone przed podglądem: skrypt formatowania zadziałał.
+    await expect.poll(() => field('kod').inputValue()).toBe('XY99');
+    await expect.poll(() => dialog.locator('.print-preview img').count()).toBe(1);
+
+    await dialog.getByRole('button', { name: /Drukuj \(1 str\.\)/ }).click();
+    await expect.poll(() => page.evaluate(() => window.printed?.pages), { timeout: 20_000 }).toBe(1);
+    expect(await page.evaluate(() => window.printed.style)).toContain('size: portrait');
+    await expect.poll(() => dialog.count()).toBe(0);
+  });
+
+  it('błędny zakres stron blokuje drukowanie', async () => {
+    await page.keyboard.press('Control+p');
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Zakres stron').fill('2-5');
+    await expect.poll(() => dialog.getByRole('alert').textContent()).toContain('poza zakres');
+    expect(await dialog.getByRole('button', { name: /^Drukuj/ }).isDisabled()).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => dialog.count()).toBe(0);
   });
 });
 

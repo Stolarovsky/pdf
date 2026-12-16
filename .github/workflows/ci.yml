@@ -1,0 +1,21 @@
+name: Testy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  testy:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Testy jednostkowe
+        run: npm test
+      - name: Testy E2E (aplikacja w Chromium, aplikacja desktopowa, CLI)
+        run: npm run test:e2e

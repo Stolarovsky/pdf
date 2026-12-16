@@ -8,6 +8,10 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { setDefaultApp, defaultAppStatus } = require('./defaultApp.cjs');
+const recent = require('./recent.cjs');
+
+// Testy: osobny katalog danych (lista ostatnich plików), żeby nie mieszać z prawdziwą instalacją.
+if (process.env.PDF_STUDIO_USER_DATA) app.setPath('userData', process.env.PDF_STUDIO_USER_DATA);
 
 const DIST = path.join(__dirname, '..', 'dist');
 const DEV_URL = process.env.PDF_STUDIO_DEV_URL;
@@ -28,6 +32,7 @@ const windows = new Map();
 
 async function readPdf(filePath) {
   const bytes = new Uint8Array(await fs.readFile(filePath));
+  await recent.remember(filePath);
   return { path: filePath, name: path.basename(filePath), bytes };
 }
 
@@ -46,6 +51,8 @@ function createWindow(filePath = null) {
     minWidth: 720,
     minHeight: 500,
     title: 'PDF Studio',
+    // Ikona okna (Linux; na Windows okno bierze ikonę z pliku .exe).
+    icon: path.join(DIST, 'icon.png'),
     backgroundColor: '#f7f8fa',
     show: false,
     webPreferences: {
@@ -211,7 +218,20 @@ function registerIpc() {
     const target = filePath.toLowerCase().endsWith('.pdf') ? filePath : `${filePath}.pdf`;
     await writeAtomically(target, bytes);
     if (state) state.path = target;
+    await recent.remember(target);
     return target;
+  });
+
+  ipcMain.handle('pdf:recent', () => recent.list());
+  ipcMain.handle('pdf:open-recent', async (_event, filePath) => {
+    // Tylko pliki z listy ostatnich: strona nie może prosić o dowolną ścieżkę.
+    if (typeof filePath !== 'string' || !(await recent.contains(filePath))) return null;
+    try {
+      return await readPdf(filePath);
+    } catch {
+      await recent.forget(filePath);
+      return null;
+    }
   });
 
   ipcMain.on('pdf:dirty', (event, dirty) => {
@@ -229,6 +249,24 @@ function registerIpc() {
     await setDefaultApp();
     return defaultAppStatus();
   });
+}
+
+/**
+ * Aktualizacje z GitHub Releases (electron-updater): sprawdzenie przy starcie zainstalowanej wersji,
+ * pobranie w tle, systemowe powiadomienie; instalacja przy zamknięciu aplikacji.
+ * Pomijane w trybie deweloperskim, w testach i bez sieci.
+ */
+function checkForUpdates() {
+  if (!app.isPackaged || process.env.PDF_STUDIO_HIDDEN === '1' || process.env.PDF_STUDIO_NO_UPDATES === '1') return;
+  try {
+    const { autoUpdater } = require('electron-updater');
+    autoUpdater.checkForUpdatesAndNotify({
+      title: 'PDF Studio: dostępna aktualizacja',
+      body: 'Wersja {version} zainstaluje się po zamknięciu aplikacji.',
+    }).catch((error) => console.warn('Aktualizacja:', error.message));
+  } catch (error) {
+    console.warn('Aktualizacja niedostępna:', error.message);
+  }
 }
 
 /** Zapis przez plik tymczasowy w tym samym katalogu: przerwany zapis nie niszczy oryginału. */
@@ -272,6 +310,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     registerIpc();
     buildMenu();
+    checkForUpdates();
     const files = [...pdfArgs(process.argv), ...macQueue];
     if (files.length) files.forEach((file) => createWindow(file));
     else createWindow();

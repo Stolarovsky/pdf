@@ -21,6 +21,18 @@ export function deletePage(pages, index) {
   return pages.filter((_, current) => current !== index);
 }
 
+/** Obraca stronę o wielokrotność 90° (dodatnie: zgodnie z ruchem wskazówek zegara). */
+export function rotatePage(pages, index, degrees) {
+  if (index < 0 || index >= pages.length) return [...pages];
+  if (degrees % 90 !== 0) throw new Error('Obrót musi być wielokrotnością 90°.');
+  return pages.map((entry, current) => {
+    if (current !== index) return entry;
+    const rotate = (((entry.rotate ?? 0) + degrees) % 360 + 360) % 360;
+    const { rotate: _previous, ...rest } = entry;
+    return rotate ? { ...rest, rotate } : rest;
+  });
+}
+
 /** Wstawia strony przed pozycją `at` (0 = na początek, pages.length = na koniec). */
 export function insertPages(pages, at, inserted) {
   const position = Math.min(Math.max(0, at), pages.length);
@@ -29,7 +41,7 @@ export function insertPages(pages, at, inserted) {
 
 /** Czy układ stron to dokładnie oryginalny dokument (wtedy nie trzeba nic składać). */
 export function isIdentity(pages, pageCount, file = 'current.pdf') {
-  return pages.length === pageCount && pages.every((entry, index) => entry.file === file && entry.page === index + 1);
+  return pages.length === pageCount && pages.every((entry, index) => entry.file === file && entry.page === index + 1 && !entry.rotate);
 }
 
 /**
@@ -55,6 +67,10 @@ export function qpdfPagesArgs(pages, output = 'out.pdf', passwords = {}, primary
   } else {
     args.push('--empty');
   }
+  // Obroty dotyczą stron pliku wynikowego (numeracja po złożeniu) i dodają się do obrotu zapisanego w stronie.
+  pages.forEach((entry, index) => {
+    if (entry.rotate) args.push(`--rotate=+${entry.rotate}:${index + 1}`);
+  });
   args.push('--pages');
   for (const group of groups) {
     args.push(hasPrimary && group.file === primary ? '.' : group.file);

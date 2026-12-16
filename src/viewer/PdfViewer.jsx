@@ -47,6 +47,12 @@ const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onS
     });
     linkService.setViewer(viewer);
     scriptingManager.setViewer(viewer);
+    // Pole z kratkami (comb) mieści wszystkie znaki, ale po wpisaniu ostatniego przeglądarka przewija je
+    // w poziomie (przez odstęp za ostatnią literą). Tekst przesuwał się wtedy o pół kratki, a pierwszy znak znikał.
+    const keepCombUnscrolled = (event) => {
+      if (event.target instanceof HTMLInputElement && event.target.classList.contains('comb')) event.target.scrollLeft = 0;
+    };
+    containerRef.current.addEventListener('scroll', keepCombUnscrolled, true);
     eventBus.on('pagechanging', ({ pageNumber }) => callbacks.current.onPageChange?.(pageNumber));
     eventBus.on('scalechanging', ({ scale }) => callbacks.current.onScaleChange?.(scale));
     eventBus.on('annotationeditormodechanged', ({ mode }) => callbacks.current.onEditorModeChange?.(mode));
@@ -57,7 +63,9 @@ const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onS
       callbacks.current.onReady?.();
     });
     parts.current = { eventBus, linkService, findController, scriptingManager, viewer };
+    const container = containerRef.current;
     return () => {
+      container.removeEventListener('scroll', keepCombUnscrolled, true);
       viewer.setDocument(null);
       linkService.setDocument(null);
       parts.current = null;
@@ -106,10 +114,41 @@ const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onS
     didSave: () => parts.current?.scriptingManager.dispatchDidSave(),
     willPrint: () => parts.current?.scriptingManager.dispatchWillPrint(),
     didPrint: () => parts.current?.scriptingManager.dispatchDidPrint(),
+    /**
+     * Czyści wszystkie pola do wartości domyślnych, tak jak akcja ResetForm w PDF.js (AnnotationLayer):
+     * wartości w annotationStorage, zdarzenie „resetform” dla wyrenderowanych kontrolek i ResetForm w skryptach.
+     * Zwraca liczbę wyczyszczonych pól.
+     */
+    async resetForm() {
+      const current = parts.current;
+      const pdfDocument = current?.viewer.pdfDocument;
+      if (!pdfDocument) return 0;
+      const fieldObjects = await pdfDocument.getFieldObjects();
+      if (!fieldObjects) return 0;
+      const storage = pdfDocument.annotationStorage;
+      const ids = [];
+      // PDF.js 6 zwraca Map (nazwa pola → obiekty pól), starsze wersje zwykły obiekt.
+      for (const fields of fieldObjects instanceof Map ? fieldObjects.values() : Object.values(fieldObjects)) {
+        for (const field of fields) {
+          let value;
+          if (field.type === 'text' || field.type === 'combobox' || field.type === 'listbox') value = field.defaultValue || '';
+          else if (field.type === 'checkbox' || field.type === 'radiobutton') value = field.defaultValue === field.exportValues;
+          else continue;
+          ids.push(field.id);
+          storage.setValue(field.id, { value });
+          containerRef.current?.querySelector(`[data-element-id="${field.id}"]`)?.dispatchEvent(new Event('resetform'));
+        }
+      }
+      current.eventBus.dispatch('dispatcheventinsandbox', { source: null, detail: { id: 'app', ids, name: 'ResetForm' } });
+      return ids.length;
+    },
     /** Zatwierdza edytowane pole (np. przed zapisem), tak jak opuszczenie pola w Acrobacie. */
     commitActiveField() {
+      // Fokus przechodzi na kontener widoku (tabIndex=-1). Samo blur() nie wystarcza: PDF.js nie zatwierdza
+      // pola, gdy fokus „znika” (relatedTarget = null), więc nie uruchomiłby skryptów formatowania.
+      const container = containerRef.current;
       const active = globalThis.document.activeElement;
-      if (active && containerRef.current?.contains(active)) active.blur();
+      if (active && active !== container && container?.contains(active)) container.focus({ preventScroll: true });
     },
   }), []);
 

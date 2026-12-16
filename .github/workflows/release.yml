@@ -1,0 +1,36 @@
+name: Wydanie
+
+# Nowa wersja: zmień "version" w package.json, scal do main, potem:
+#   git tag v1.2.0 && git push origin v1.2.0
+# Workflow uruchamia testy, buduje instalator Windows i publikuje go w GitHub Releases.
+# Zainstalowane aplikacje pobiorą aktualizację same (electron-updater, plik latest.yml).
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Wersja z tagu zgadza się z package.json
+        shell: bash
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$expected" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME, a package.json ma $expected"; exit 1
+          fi
+      - run: npm test
+      - run: npm run test:e2e
+      - name: Instalator i publikacja
+        run: npm run release:win
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
