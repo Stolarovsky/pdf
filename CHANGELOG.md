@@ -5,6 +5,9 @@ i opis wydania na GitHubie, więc każda wersja ma tu sekcję `## [x.y.z] – da
 
 ## [1.1.2] – 2026-12-16
 
+### Licencja
+- Projekt jest dostępny na licencji MIT.
+
 ### Naprawione
 - Zamknięcie PDF-a bez zmian nie pyta już o zapis. Wcześniej wystarczyło otworzyć albo przewinąć niektóre formularze, żeby aplikacja uznała je za zmienione. Cofnięcie zmiany (np. odznaczenie pola) też przywraca stan „Zapisano”.
 

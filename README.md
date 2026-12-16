@@ -85,3 +85,7 @@ GitHub Actions uruchamia oba zestawy na Windows przy każdym pull requeście.
 - Skrypty z dostępem do plików, sieci lub drukarki (`app.launchURL`, `submitForm` do serwera itp.) są celowo wyłączone, tak jak w Firefoksie.
 - Formularze bez zasobów czcionek (`/DR` w AcroForm), np. wygenerowane biblioteką pdf-lib: tekst z polskimi znakami PDF.js zapisuje bez wyglądu pola i nie potrafi go narysować. Acrobat pokaże go poprawnie. Formularze z Acrobata i od urzędów mają te zasoby.
 - Dynamiczne formularze XFA, które zmieniają układ stron, są obsługiwane w zakresie PDF.js. Adnotacji w czystych formularzach XFA nie da się dodawać.
+
+## Licencja
+
+[MIT](LICENSE). Wykorzystane biblioteki mają własne licencje: PDF.js i qpdf (Apache 2.0), pdf-lib (MIT), Electron (MIT).
