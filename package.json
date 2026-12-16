@@ -1,7 +1,7 @@
 {
   "name": "pdf-studio",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.1.2",
   "type": "module",
   "engines": {
     "node": ">=20.16.0"
@@ -111,5 +111,6 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/Stolarovsky/pdf.git"
-  }
+  },
+  "license": "MIT"
 }

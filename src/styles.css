@@ -236,3 +236,9 @@ button { cursor: pointer; }
 .dark .recent-files li + li { border-color: #343843; }
 .dark .recent-files button { color: #e4e6eb; }
 .dark .recent-files button:hover { background: #2c2b4d; }
+.password-dialog-icon.danger { color: #d1435b; background: #fdeef1; }
+.button-danger { padding: 10px 15px; color: white; background: #d1435b; box-shadow: 0 3px 8px #d1435b2b; }
+.button-danger:hover { background: #b9344b; }
+.confirm-dialog { width: min(440px, 100%); }
+.dark .password-dialog-icon.danger { background: #3a2229; }
+.confirm-dialog h2 { font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; padding-right: 18px; }

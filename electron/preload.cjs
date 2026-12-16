@@ -25,9 +25,9 @@ contextBridge.exposeInMainWorld('pdfDesk', {
   },
   setDirty: (dirty) => ipcRenderer.send('pdf:dirty', dirty),
   setTitle: (title) => ipcRenderer.send('pdf:title', title),
-  confirmUnsaved: (name) => ipcRenderer.invoke('pdf:confirm-unsaved', name),
   onCommand: (handler) => subscribe('pdf:command', handler),
-  onSaveRequest: (handler) => subscribe('pdf:save-request', async (channel) => {
+  /** Zamknięcie okna: handler pyta o niezapisane zmiany i zwraca true, gdy okno może się zamknąć. */
+  onCloseRequest: (handler) => subscribe('pdf:close-request', async (channel) => {
     let ok = false;
     try { ok = await handler(); } finally { ipcRenderer.send(channel, ok); }
   }),

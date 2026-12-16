@@ -3,6 +3,17 @@
 Nowe wersje instalują się same (patrz README). Ten plik pokazuje też okno „Co nowego” w aplikacji
 i opis wydania na GitHubie, więc każda wersja ma tu sekcję `## [x.y.z] – data`.
 
+## [1.1.2] – 2026-12-16
+
+### Licencja
+- Projekt jest dostępny na licencji MIT.
+
+### Naprawione
+- Zamknięcie PDF-a bez zmian nie pyta już o zapis. Wcześniej wystarczyło otworzyć albo przewinąć niektóre formularze, żeby aplikacja uznała je za zmienione. Cofnięcie zmiany (np. odznaczenie pola) też przywraca stan „Zapisano”.
+
+### Zmienione
+- Pytanie o zapis i o wyczyszczenie formularza pokazuje się w oknie w stylu aplikacji zamiast w systemowym okienku.
+
 ## [1.1.1] – 2026-12-16
 
 ### Nowe
@@ -13,7 +24,7 @@ i opis wydania na GitHubie, więc każda wersja ma tu sekcję `## [x.y.z] – da
 ## [1.1.0] – 2026-12-16
 
 ### Naprawione
-- Pola z kratkami (np. wnioski TAURON): przed kliknięciem słowa nie zlewają się już w jeden ciąg, a po wpisaniu ostatniego znaku tekst nie przesuwa się.
+- Pola z kratkami (np. wnioski od dostawców energii): przed kliknięciem słowa nie zlewają się już w jeden ciąg, a po wpisaniu ostatniego znaku tekst nie przesuwa się.
 - Druk z kursorem w polu formularza: na wydruk trafia tekst po formatowaniu (np. kwota z „zł”).
 
 ### Nowe

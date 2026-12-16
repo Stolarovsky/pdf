@@ -89,35 +89,32 @@ async function onClose(win, event) {
   const state = windows.get(win);
   if (!state || !state.dirty || state.closing) return;
   event.preventDefault();
-  const answer = await askUnsaved(win, state.path ? path.basename(state.path) : 'dokument');
-  if (answer === 'cancel') return;
-  if (answer === 'save') {
-    const saved = await requestSave(win);
-    if (!saved) return;
+  if (state.asking) return; // pytanie już jest na ekranie
+  state.asking = true;
+  let close;
+  try {
+    // Pytanie Zapisz / Nie zapisuj / Anuluj pokazuje strona (w stylu aplikacji); ona też zapisuje.
+    close = await requestClose(win);
+  } finally {
+    state.asking = false;
   }
+  if (!close || win.isDestroyed()) return;
   state.closing = true;
   win.close();
 }
 
-async function askUnsaved(win, name) {
-  const { response } = await dialog.showMessageBox(win, {
-    type: 'warning',
-    buttons: ['Zapisz', 'Nie zapisuj', 'Anuluj'],
-    defaultId: 0,
-    cancelId: 2,
-    title: 'Niezapisane zmiany',
-    message: `Zapisać zmiany w „${name}”?`,
-    detail: 'Jeśli nie zapiszesz, zmiany zostaną utracone.',
-  });
-  return ['save', 'discard', 'cancel'][response];
-}
-
-/** Prosi renderer o zapis i czeka na wynik. */
-function requestSave(win) {
+/** Prosi stronę o zgodę na zamknięcie. Gdy strona nie żyje, okno można zamknąć. */
+function requestClose(win) {
+  if (win.webContents.isCrashed()) return Promise.resolve(true);
   return new Promise((resolve) => {
-    const channel = `save-result-${Date.now()}-${Math.random()}`;
-    ipcMain.once(channel, (_event, ok) => resolve(Boolean(ok)));
-    win.webContents.send('pdf:save-request', channel);
+    const channel = `close-result-${Date.now()}-${Math.random()}`;
+    const gone = () => resolve(true);
+    win.webContents.once('render-process-gone', gone);
+    ipcMain.once(channel, (_event, ok) => {
+      win.webContents.removeListener('render-process-gone', gone);
+      resolve(Boolean(ok));
+    });
+    win.webContents.send('pdf:close-request', channel);
   });
 }
 
@@ -248,7 +245,6 @@ function registerIpc() {
   ipcMain.on('pdf:title', (event, title) => {
     BrowserWindow.fromWebContents(event.sender)?.setTitle(title ? `${title} – PDF Studio` : 'PDF Studio');
   });
-  ipcMain.handle('pdf:confirm-unsaved', (event, name) => askUnsaved(BrowserWindow.fromWebContents(event.sender), name));
   ipcMain.handle('pdf:default-status', () => defaultAppStatus());
   ipcMain.handle('pdf:make-default', async () => {
     await setDefaultApp();

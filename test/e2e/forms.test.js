@@ -152,7 +152,11 @@ describe('formularz interaktywny (AcroForm + JavaScript)', () => {
     await field('zgoda').check();
     await field('kraj').selectOption('Niemcy');
     await page.getByRole('button', { name: 'Wyczyść formularz' }).click();
-    await expect.poll(() => dialogs.some((text) => text.includes('Wyczyścić wszystkie pola'))).toBe(true);
+    const question = page.getByRole('alertdialog', { name: 'Wyczyścić formularz?' });
+    await question.getByRole('button', { name: 'Anuluj' }).click();
+    expect(await field('cena').inputValue()).toBe('12.50');
+    await page.getByRole('button', { name: 'Wyczyść formularz' }).click();
+    await question.getByRole('button', { name: 'Wyczyść' }).click();
     await expect.poll(() => field('cena').inputValue()).toBe('');
     expect(await field('zgoda').isChecked()).toBe(false);
     await expect.poll(() => field('kraj').inputValue()).toBe('Polska');
