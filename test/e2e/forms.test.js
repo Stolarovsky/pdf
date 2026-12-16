@@ -202,6 +202,47 @@ describe('pola z kratkami (comb)', () => {
   });
 });
 
+describe('podgląd wydruku', () => {
+  beforeEach(async () => {
+    await openFixture(await buildCombForm(), 'kratki.pdf');
+    await field('kod').waitFor();
+    await page.locator('[data-scripting="ready"]').waitFor();
+    // Zamiast systemowego okna drukowania: zapamiętaj, ile stron trafiło do wydruku i co na nich jest.
+    await page.evaluate(() => {
+      window.print = () => {
+        const images = [...document.querySelectorAll('#print-container img')];
+        window.printed = { pages: images.length, style: [...document.head.querySelectorAll('style')].map((s) => s.textContent).join('\n') };
+      };
+    });
+  });
+
+  it('Ctrl+P otwiera podgląd z wypełnionymi polami, potem drukuje wybrane strony', async () => {
+    await field('kod').click();
+    await page.keyboard.type('xy99');
+    await page.keyboard.press('Control+p');
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor();
+    // Pole zostało zatwierdzone przed podglądem: skrypt formatowania zadziałał.
+    await expect.poll(() => field('kod').inputValue()).toBe('XY99');
+    await expect.poll(() => dialog.locator('.print-preview img').count()).toBe(1);
+
+    await dialog.getByRole('button', { name: /Drukuj \(1 str\.\)/ }).click();
+    await expect.poll(() => page.evaluate(() => window.printed?.pages), { timeout: 20_000 }).toBe(1);
+    expect(await page.evaluate(() => window.printed.style)).toContain('size: portrait');
+    await expect.poll(() => dialog.count()).toBe(0);
+  });
+
+  it('błędny zakres stron blokuje drukowanie', async () => {
+    await page.keyboard.press('Control+p');
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Zakres stron').fill('2-5');
+    await expect.poll(() => dialog.getByRole('alert').textContent()).toContain('poza zakres');
+    expect(await dialog.getByRole('button', { name: /^Drukuj/ }).isDisabled()).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => dialog.count()).toBe(0);
+  });
+});
+
 describe('adnotacje', () => {
   it('dodaje tekst na stronie i zapisuje go jako adnotację FreeText', async () => {
     await openFixture(await buildPlain(1, 'Bez formularza'));

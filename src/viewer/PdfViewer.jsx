@@ -116,8 +116,11 @@ const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onS
     didPrint: () => parts.current?.scriptingManager.dispatchDidPrint(),
     /** Zatwierdza edytowane pole (np. przed zapisem), tak jak opuszczenie pola w Acrobacie. */
     commitActiveField() {
+      // Fokus przechodzi na kontener widoku (tabIndex=-1). Samo blur() nie wystarcza: PDF.js nie zatwierdza
+      // pola, gdy fokus „znika” (relatedTarget = null), więc nie uruchomiłby skryptów formatowania.
+      const container = containerRef.current;
       const active = globalThis.document.activeElement;
-      if (active && containerRef.current?.contains(active)) active.blur();
+      if (active && active !== container && container?.contains(active)) container.focus({ preventScroll: true });
     },
   }), []);
 

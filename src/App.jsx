@@ -7,6 +7,7 @@ import ThumbnailSidebar from './components/ThumbnailSidebar.jsx';
 import Toolbar from './components/Toolbar.jsx';
 import UploadScreen from './components/UploadScreen.jsx';
 import PasswordDialog from './components/PasswordDialog.jsx';
+import PrintPreviewDialog from './components/PrintPreviewDialog.jsx';
 import { deletePage, documentPages, insertPages, movePage } from './engine/pages.js';
 import { assemblePages, blankPdf, decryptPdf, encryptPdf, getQpdf, PdfPasswordError } from './engine/qpdf.js';
 import { desktop, downloadBytes, isPdfFile } from './desktop.js';
@@ -50,6 +51,7 @@ export default function App() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [passwordDialog, setPasswordDialog] = useState(null);
+  const [printPreview, setPrintPreview] = useState(false);
   const [search, setSearch] = useState(null);
   const [defaultApp, setDefaultApp] = useState(null);
   const viewerRef = useRef(null);
@@ -231,13 +233,24 @@ export default function App() {
     }
   }
 
+  /** Ctrl+P: najpierw podgląd wydruku. Skrypty WillPrint działają przed podglądem, żeby pokazywał to, co wyjdzie z drukarki. */
   async function print() {
-    if (!docRef.current) return;
+    if (!docRef.current || busy) return;
+    viewerRef.current?.commitActiveField();
+    // Zatwierdzenie pola uruchamia formatowanie i przeliczenia w piaskownicy skryptów.
+    await new Promise((resolve) => window.setTimeout(resolve, 60));
+    await viewerRef.current?.willPrint();
+    setPrintPreview(true);
+  }
+
+  async function printSelected(options) {
+    setPrintPreview(false);
     setBusy('Przygotowanie wydruku…');
     try {
-      viewerRef.current?.commitActiveField();
-      await viewerRef.current?.willPrint();
-      await printDocument(docRef.current.pdf);
+      await printDocument(docRef.current.pdf, {
+        ...options,
+        onProgress: (done, total) => setBusy(`Przygotowanie wydruku… ${done}/${total}`),
+      });
       await viewerRef.current?.didPrint();
     } catch (printError) {
       setError(`Nie udało się wydrukować: ${message(printError)}`);
@@ -419,6 +432,12 @@ export default function App() {
       </div>
       {hiddenInputs}
       {passwordDialogElement}
+      {printPreview && <PrintPreviewDialog
+        pdfDocument={doc.pdf}
+        currentPage={pageNumber}
+        onPrint={printSelected}
+        onCancel={() => setPrintPreview(false)}
+      />}
     </div>
   );
 }
