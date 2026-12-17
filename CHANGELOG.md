@@ -3,6 +3,13 @@
 Nowe wersje instalują się same (patrz README). Ten plik pokazuje też okno „Co nowego” w aplikacji
 i opis wydania na GitHubie, więc każda wersja ma tu sekcję `## [x.y.z] – data`.
 
+## [1.2.0] – 2026-12-17
+
+### Nowe
+- **Zamazywanie danych wrażliwych** (przycisk z przekreślonym okiem na pasku): zaznacz dane prostokątem albo pędzlem, a potem **Eksportuj do udostępnienia** (Ctrl+Shift+E, menu Plik). Wynik to nowy PDF, w którym każda strona jest obrazem z czarnymi polami w miejscu zaznaczeń. Nie ma w nim tekstu, pól formularza, skryptów, adnotacji ani metadanych, więc zamazanych danych nie da się odczytać ani skopiować. Plik nadaje się do wysłania np. do czatu AI.
+- Zaznaczenia można wybrać i usunąć (Delete), cofnąć (Ctrl+Z) i obejrzeć w podglądzie. Idą za swoją stroną przy obracaniu, przestawianiu i wstawianiu stron.
+- Oryginał się nie zmienia: zaznaczenia nie są zapisywane w pliku. Przy zamykaniu z niewyeksportowanymi zaznaczeniami aplikacja pyta o eksport.
+
 ## [1.1.2] – 2026-12-16
 
 ### Licencja

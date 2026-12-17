@@ -141,6 +141,36 @@ describe('aplikacja desktopowa', () => {
     app = undefined;
   });
 
+  it('zamknięcie z niewyeksportowanymi zamazaniami pyta o eksport i zapisuje nowy plik obok oryginału', async () => {
+    const page = await launch(file);
+    await page.locator('.annotationLayer [name="cena"]').waitFor({ timeout: 30_000 });
+    await page.getByRole('radio', { name: 'Zamaż dane wrażliwe' }).click();
+    // Prostokąt na etykiecie „Cena” (punkty PDF 36–100 × 755–785 na stronie 595 × 842).
+    const box = await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox();
+    const at = (x, y) => [box.x + (x / 595) * box.width, box.y + ((842 - y) / 842) * box.height];
+    await page.mouse.move(...at(36, 785));
+    await page.mouse.down();
+    await page.mouse.move(...at(100, 755), { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => page.locator('.redaction-count').textContent()).toBe('1 zamazanie na 1 stronie');
+
+    const target = path.join(dir, 'wniosek (do udostępnienia).pdf');
+    await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, target);
+    const before = await fs.readFile(file);
+    const closed = app.waitForEvent('close');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    const question = page.getByRole('alertdialog', { name: 'Wyeksportować PDF z zamazaniami?' });
+    await question.waitFor();
+    await question.getByRole('button', { name: 'Eksportuj…' }).click();
+    await closed;
+    app = undefined;
+
+    const exported = await PDFDocument.load(await fs.readFile(target));
+    expect(exported.getPageCount()).toBe(3);
+    expect(exported.getForm().getFields()).toHaveLength(0);
+    expect((await fs.readFile(file)).equals(before)).toBe(true);
+  });
+
   it('bez argumentu pokazuje ekran startowy', async () => {
     const page = await launch();
     await expect.poll(() => page.locator('h1').textContent()).toContain('PDF');

@@ -24,6 +24,7 @@ Pliki nie opuszczają komputera: aplikacja nie wysyła dokumentów do żadnego s
 - **Zapis jak w Acrobacie**: wartości trafiają do oryginalnych pól jako aktualizacja przyrostowa. Nazwy pól, skrypty i wygląd zostają, a inne programy czytają plik bez problemu.
 - **Adnotacje**: tekst, rysowanie i odręczny podpis, zakreślanie, obrazy. Zapisują się jako standardowe adnotacje PDF.
 - **Strony**: obracanie, usuwanie, przestawianie, wstawianie pustych stron i stron z innych PDF-ów, z zachowaniem formularza i jego skryptów.
+- **Zamazywanie danych wrażliwych** przed wysłaniem pliku dalej (np. do czatu AI). Zobacz niżej.
 - **Hasła**: otwieranie plików chronionych hasłem, ustawianie i zdejmowanie hasła (AES-256).
 - **Druk** z podglądem: wybór stron, rzeczywisty rozmiar albo dopasowanie do papieru, orientacja.
 
@@ -34,6 +35,16 @@ Pliki nie opuszczają komputera: aplikacja nie wysyła dokumentów do żadnego s
 - Zamknięcie okna z niezapisanymi zmianami pyta: Zapisz / Nie zapisuj / Anuluj.
 - Pliki z hasłem: aplikacja pyta o hasło przy otwarciu i zapisuje z tym samym hasłem. „Hasło” w pasku zmienia je albo usuwa.
 - Miniatury: przeciągnij, żeby zmienić kolejność; przyciski przy miniaturze obracają albo usuwają stronę.
+
+## Zamazywanie danych wrażliwych
+
+1. Kliknij na pasku **Zamaż dane wrażliwe** (przekreślone oko).
+2. Przeciągnij **prostokąt** po danych albo przełącz na **pędzel** (np. dla podpisu lub pieczątki). Wpisane wartości pól formularza też można zamazać.
+3. **Eksportuj do udostępnienia** (Ctrl+Shift+E) zapisuje nowy plik `nazwa (do udostępnienia).pdf`.
+
+Jak to działa: każda strona jest renderowana do obrazu, czarne pola są malowane w pikselach, a z tych obrazów powstaje nowy PDF. Nie ma w nim tekstu, czcionek, pól formularza, skryptów, adnotacji, metadanych ani wcześniejszych wersji dokumentu. Przed zapisem aplikacja sprawdza wynik i odmawia zapisu, gdy znajdzie w nim cokolwiek poza obrazami stron. Zwykłe narysowanie czarnego prostokąta (np. narzędziem „Rysuj”) **nie** usuwa danych: tekst pod nim zostaje w pliku.
+
+Skutki: wynik nie ma zaznaczalnego tekstu (czaty AI czytają strony jako obrazy), a plik bywa większy niż oryginał, bo strony są obrazami (rozmiar zależy od wybranej rozdzielczości: 150, 200 lub 300 DPI). Zaznaczenia nie są zapisywane w oryginale i znikają po jego zamknięciu. Formularze XFA nie są obsługiwane.
 
 ## Wypełnianie z wiersza poleceń (CLI)
 

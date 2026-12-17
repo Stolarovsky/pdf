@@ -1,6 +1,6 @@
 import {
   ChevronLeft, ChevronRight, Download, FilePlus2, FolderOpen, Highlighter, ImagePlus, LockKeyhole, Maximize2,
-  Moon, MousePointer2, PenLine, Plus, Printer, Save, Search, Sun, Type, ZoomIn, ZoomOut,
+  EyeOff, Moon, MousePointer2, PenLine, Plus, Printer, Save, Search, Sun, Type, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { EditorTool } from '../viewer/PdfViewer.jsx';
 
@@ -10,6 +10,7 @@ const TOOLS = [
   { mode: EditorTool.DRAW, icon: PenLine, label: 'Rysuj / podpisz odręcznie' },
   { mode: EditorTool.HIGHLIGHT, icon: Highlighter, label: 'Zakreśl tekst' },
   { mode: EditorTool.IMAGE, icon: ImagePlus, label: 'Wstaw obraz' },
+  { mode: EditorTool.REDACT, icon: EyeOff, label: 'Zamaż dane wrażliwe' },
 ];
 
 export default function Toolbar({

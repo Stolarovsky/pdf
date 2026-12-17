@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { Eraser, Save, X } from 'lucide-react';
+import { Eraser, EyeOff, Save, X } from 'lucide-react';
 
-const ICONS = { save: Save, eraser: Eraser };
+const ICONS = { save: Save, eraser: Eraser, redact: EyeOff };
 
 /**
  * Pytanie w stylu aplikacji (zamiast systemowego okna).

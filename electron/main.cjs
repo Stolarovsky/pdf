@@ -134,6 +134,7 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Zapisz', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
         { label: 'Zapisz jako…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('saveAs') },
+        { label: 'Eksportuj z zamazaniami…', accelerator: 'CmdOrCtrl+Shift+E', click: () => send('exportRedacted') },
         { type: 'separator' },
         { label: 'Drukuj…', accelerator: 'CmdOrCtrl+P', click: () => send('print') },
         { type: 'separator' },
@@ -221,6 +222,24 @@ function registerIpc() {
     await writeAtomically(target, bytes);
     if (state) state.path = target;
     await recent.remember(target);
+    return target;
+  });
+
+  // Eksport z zamazaniami: zawsze nowy plik. Okno dalej pokazuje oryginał (ścieżka i lista ostatnich bez zmian).
+  ipcMain.handle('pdf:export', async (event, suggestedName, bytes) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const state = stateOf(event);
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: 'Eksportuj PDF z zamazaniami',
+      defaultPath: state?.path ? path.join(path.dirname(state.path), suggestedName) : suggestedName,
+      filters: [{ name: 'Dokumenty PDF', extensions: ['pdf'] }],
+    });
+    if (canceled || !filePath) return null;
+    const target = filePath.toLowerCase().endsWith('.pdf') ? filePath : `${filePath}.pdf`;
+    if (state?.path && path.resolve(target) === path.resolve(state.path)) {
+      throw new Error('Wybierz inną nazwę: eksport nie może nadpisać otwartego oryginału.');
+    }
+    await writeAtomically(target, bytes);
     return target;
   });
 
