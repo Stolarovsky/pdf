@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('pdfDesk', {
   openRecent: (filePath) => ipcRenderer.invoke('pdf:open-recent', filePath),
   saveFile: (filePath, bytes) => ipcRenderer.invoke('pdf:save', filePath, bytes),
   saveAsDialog: (suggestedName, bytes) => ipcRenderer.invoke('pdf:save-as', suggestedName, bytes),
+  /** Zapis eksportu do nowego pliku; nie zmienia ścieżki dokumentu w oknie. */
+  exportDialog: (suggestedName, bytes) => ipcRenderer.invoke('pdf:export', suggestedName, bytes),
   pathForFile: (file) => {
     try { return webUtils.getPathForFile(file) || null; } catch { return null; }
   },

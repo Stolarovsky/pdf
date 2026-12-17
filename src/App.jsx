@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Eraser, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from 'lucide-react';
+import {
+  Brush, ChevronDown, ChevronUp, Eraser, Eye, FileOutput, PanelLeftClose, PanelLeftOpen, ShieldCheck, Square, Trash2, Undo2, X,
+} from 'lucide-react';
 import PdfViewer, { EditorTool } from './viewer/PdfViewer.jsx';
 import { openPdf, pdfjsLib } from './viewer/pdfjs.js';
 import { printDocument } from './viewer/print.js';
@@ -14,6 +16,8 @@ import { assemblePages, blankPdf, decryptPdf, encryptPdf, getQpdf, PdfPasswordEr
 import { desktop, downloadBytes, isPdfFile } from './desktop.js';
 import { installAutomation } from './automation.js';
 import { createChangeTracker } from './viewer/formChanges.js';
+import { BRUSH_SIZES, describeMarks, remapMarks } from './redact/marks.js';
+import { DEFAULT_EXPORT_DPI, EXPORT_DPI_OPTIONS, exportFileName, exportRedacted } from './redact/exportRedacted.js';
 
 const { AnnotationEditorParamsType } = pdfjsLib;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
@@ -72,6 +76,20 @@ export default function App() {
   const [question, setQuestion] = useState(null);
   const [search, setSearch] = useState(null);
   const [defaultApp, setDefaultApp] = useState(null);
+  // Zamazywanie: zaznaczenia (współrzędne PDF, src/redact/marks.js), tryb rysowania i stan eksportu.
+  const [marks, setMarks] = useState([]);
+  const [marksExported, setMarksExported] = useState(true);
+  const [selectedMark, setSelectedMark] = useState(null);
+  const [redactMode, setRedactMode] = useState('rect');
+  const [brushSize, setBrushSize] = useState(16);
+  const [redactPreview, setRedactPreview] = useState(false);
+  const [exportDpi, setExportDpi] = useState(DEFAULT_EXPORT_DPI);
+  const marksHistoryRef = useRef([]);
+  const marksRef = useRef(marks);
+  marksRef.current = marks;
+  const marksPending = marks.length > 0 && !marksExported;
+  const marksPendingRef = useRef(false);
+  marksPendingRef.current = marksPending;
   const viewerRef = useRef(null);
   const docRef = useRef(null);
   const dirtyRef = useRef(false);
@@ -133,8 +151,44 @@ export default function App() {
 
   const applyDirty = useCallback((value) => {
     setDirty(value);
-    if (dirtyRef.current !== value) desktop?.setDirty(value);
+    // Okno pyta przy zamknięciu także o niewyeksportowane zamazania (nie są częścią pliku).
+    if (dirtyRef.current !== value) desktop?.setDirty(value || marksPendingRef.current);
     dirtyRef.current = value;
+  }, []);
+
+  useEffect(() => { desktop?.setDirty(dirtyRef.current || marksPending); }, [marksPending]);
+
+  /** Każda zmiana zaznaczeń idzie przez historię (Ctrl+Z). */
+  const changeMarks = useCallback((update) => {
+    const previous = marksRef.current;
+    const next = typeof update === 'function' ? update(previous) : update;
+    if (next === previous) return;
+    marksHistoryRef.current = [...marksHistoryRef.current.slice(-99), previous];
+    marksRef.current = next;
+    setMarks(next);
+    setMarksExported(false);
+  }, []);
+  const addMark = useCallback((mark) => changeMarks((current) => [...current, mark]), [changeMarks]);
+  const deleteMark = useCallback((id) => {
+    changeMarks((current) => current.filter((mark) => mark.id !== id));
+    setSelectedMark(null);
+  }, [changeMarks]);
+  const undoMarks = useCallback(() => {
+    const previous = marksHistoryRef.current.pop();
+    if (!previous) return;
+    marksRef.current = previous;
+    setMarks(previous);
+    setMarksExported(false);
+    setSelectedMark(null);
+  }, []);
+  /** Nowy dokument: zaznaczenia poprzedniego znikają (bez historii). */
+  const resetMarks = useCallback(() => {
+    marksHistoryRef.current = [];
+    marksRef.current = [];
+    setMarks([]);
+    setMarksExported(true);
+    setSelectedMark(null);
+    setRedactPreview(false);
   }, []);
 
   /** true: zmiana struktury (strony, hasło). false: po zapisie, bieżący stan staje się punktem odniesienia. */
@@ -202,11 +256,12 @@ export default function App() {
       const encryptedWith = password || null;
       const position = savedPosition(path);
       showDocument({ pdf: result.pdf, bytes, name, path, encryptedWith, savePassword: encryptedWith, restoreScale: position?.scale ?? null }, { page: position?.page ?? 1 });
+      resetMarks();
     } catch (openError) {
       console.error('Nie udało się otworzyć pliku PDF:', openError);
       setError('Nie udało się otworzyć pliku. Sprawdź, czy jest poprawnym i nieuszkodzonym PDF-em.');
     }
-  }, [showDocument]);
+  }, [showDocument, resetMarks]);
 
   async function openFiles(fileList) {
     const file = Array.from(fileList || []).find(isPdfFile);
@@ -295,8 +350,66 @@ export default function App() {
     return changed;
   }
 
+  /**
+   * PDF z zamazaniami do udostępnienia: zawsze nowy plik, oryginał i jego zapis (Ctrl+S) się nie zmieniają.
+   * Zwraca true po zapisaniu pliku.
+   */
+  async function exportWithRedactions() {
+    const current = docRef.current;
+    if (!current || busy) return false;
+    if (current.pdf.isPureXfa) {
+      setError('Eksport z zamazaniami nie działa dla formularzy XFA.');
+      return false;
+    }
+    if (!marksRef.current.length) {
+      setError('Najpierw zaznacz dane do zamazania: narzędzie „Zamaż dane wrażliwe” na pasku.');
+      chooseTool(EditorTool.REDACT);
+      return false;
+    }
+    setError('');
+    viewerRef.current?.commitActiveField();
+    await new Promise((resolve) => window.setTimeout(resolve, 60));
+    const exportedMarks = marksRef.current;
+    setBusy('Eksport z zamazaniami…');
+    try {
+      const bytes = await exportRedacted(current.pdf, exportedMarks, {
+        dpi: exportDpi,
+        onProgress: (done, total) => setBusy(`Eksport z zamazaniami… strona ${done}/${total}`),
+      });
+      const name = exportFileName(current.name);
+      if (desktop) {
+        if (!(await desktop.exportDialog(name, bytes))) return false;
+      } else {
+        downloadBytes(bytes, name);
+      }
+      if (marksRef.current === exportedMarks) setMarksExported(true);
+      return true;
+    } catch (exportError) {
+      console.error('Nie udało się wyeksportować PDF z zamazaniami:', exportError);
+      setError(`Nie udało się wyeksportować: ${message(exportError)}`);
+      return false;
+    } finally {
+      setBusy('');
+    }
+  }
+
+  /** Zaznaczenia nie trafiają do pliku: przed zamknięciem pytamy, czy je wyeksportować. */
+  async function confirmDiscardMarks() {
+    if (!marksPendingRef.current) return true;
+    const answer = await ask({
+      icon: 'redact',
+      title: 'Wyeksportować PDF z zamazaniami?',
+      message: 'Zaznaczenia do zamazania nie są zapisywane w pliku PDF. Jeśli zamkniesz dokument bez eksportu, znikną.',
+      actions: [{ value: 'discard', label: 'Odrzuć zamazania' }, { value: 'cancel', label: 'Anuluj' }, { value: 'export', label: 'Eksportuj…', primary: true }],
+      cancel: 'cancel',
+    });
+    if (answer === 'export') return exportWithRedactions();
+    return answer === 'discard';
+  }
+
   /** Zapisz / Nie zapisuj / Anuluj. Zwraca true, gdy można zamknąć lub zastąpić dokument. */
   async function confirmDiscard() {
+    if (!(await confirmDiscardMarks())) return false;
     if (!(await hasUnsavedChanges())) return true;
     const answer = await ask({
       icon: 'save',
@@ -314,11 +427,13 @@ export default function App() {
   /** Zmienia układ stron (qpdf) z zachowaniem pól formularza, ich skryptów i wpisanych wartości. */
   async function relayout(buildPages, extraFiles = {}, extraPasswords = {}, nextPage = pageNumber) {
     const current = docRef.current;
+    const toolBefore = tool;
     setBusy('Przebudowa dokumentu…');
     setError('');
     try {
       const base = await currentBytes();
       const pages = buildPages(documentPages(current.pdf.numPages));
+      const remappedMarks = remapMarks(marksRef.current, pages);
       const qpdf = await getQpdf();
       const passwords = { ...(current.encryptedWith ? { 'current.pdf': current.encryptedWith } : {}), ...extraPasswords };
       const bytes = await assemblePages(qpdf, { 'current.pdf': base, ...extraFiles }, pages, passwords);
@@ -326,6 +441,16 @@ export default function App() {
       // Wynik qpdf nie jest zaszyfrowany; hasło zostanie nałożone przy zapisie (savePassword bez zmian).
       showDocument({ ...current, pdf, bytes, encryptedWith: null, restoreScale: viewerRef.current?.scale ?? null }, { keepDirty: true, page: nextPage });
       markDirty(true);
+      // Zaznaczenia idą za swoimi stronami. Historia cofania dotyczyła starego układu, więc znika.
+      if (marksRef.current.length) {
+        marksHistoryRef.current = [];
+        marksRef.current = remappedMarks;
+        setMarks(remappedMarks);
+        setMarksExported(false);
+        setSelectedMark(null);
+      }
+      // showDocument wyłącza narzędzia; zamazywanie zostaje włączone.
+      if (toolBefore === EditorTool.REDACT) setTool(EditorTool.REDACT);
     } catch (layoutError) {
       if (layoutError instanceof PdfPasswordError) throw layoutError;
       console.error('Nie udało się zmienić układu stron:', layoutError);
@@ -404,8 +529,28 @@ export default function App() {
 
   function chooseTool(mode) {
     setTool(mode);
+    setSelectedMark(null);
     viewerRef.current?.setEditorMode(mode);
   }
+
+  // Klawisze narzędzia zamazywania: Delete usuwa wybrane zaznaczenie, Ctrl+Z cofa, Esc odznacza.
+  useEffect(() => {
+    if (tool !== EditorTool.REDACT) return undefined;
+    const onKey = (event) => {
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedMark) {
+        event.preventDefault();
+        deleteMark(selectedMark);
+      } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        undoMarks();
+      } else if (event.key === 'Escape') {
+        setSelectedMark(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tool, selectedMark, deleteMark, undoMarks]);
 
   useEffect(() => {
     if (tool === EditorTool.TEXT) {
@@ -424,6 +569,7 @@ export default function App() {
     save: () => save(false),
     saveAs: () => save(true),
     print,
+    exportRedacted: exportWithRedactions,
     find: () => setSearch((value) => value ?? ''),
     zoomIn: () => zoom(1),
     zoomOut: () => zoom(-1),
@@ -458,13 +604,13 @@ export default function App() {
     const onKey = (event) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
-      const map = { o: 'open', s: event.shiftKey ? 'saveAs' : 'save', p: 'print', f: 'find', '+': 'zoomIn', '=': 'zoomIn', '-': 'zoomOut' };
+      const map = { o: 'open', s: event.shiftKey ? 'saveAs' : 'save', p: 'print', f: 'find', '+': 'zoomIn', '=': 'zoomIn', '-': 'zoomOut', ...(event.shiftKey ? { e: 'exportRedacted' } : {}) };
       const name = map[key];
       if (!name || (name !== 'open' && !docRef.current)) return;
       event.preventDefault();
       void commands.current[name]();
     };
-    const beforeUnload = (event) => { if (dirtyRef.current) event.preventDefault(); };
+    const beforeUnload = (event) => { if (dirtyRef.current || marksPendingRef.current) event.preventDefault(); };
     window.addEventListener('keydown', onKey);
     window.addEventListener('beforeunload', beforeUnload);
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('beforeunload', beforeUnload); };
@@ -554,7 +700,27 @@ export default function App() {
           <div className="workspace-bar">
             <button className="icon-button" onClick={() => setSidebarOpen((value) => !value)} title={sidebarOpen ? 'Ukryj miniatury' : 'Pokaż miniatury'} aria-label={sidebarOpen ? 'Ukryj miniatury' : 'Pokaż miniatury'}>{sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
             <span className="workspace-separator" />
-            <span>{isXfa ? 'Formularz XFA' : tool === EditorTool.NONE ? 'Wypełnianie formularza' : 'Adnotacje: kliknij na stronie'}</span>
+            <span>{isXfa ? 'Formularz XFA' : tool === EditorTool.NONE ? 'Wypełnianie formularza' : tool === EditorTool.REDACT ? 'Zamazywanie: przeciągnij po danych' : 'Adnotacje: kliknij na stronie'}</span>
+            {!isXfa && (tool === EditorTool.REDACT || marks.length > 0) && <div className="redaction-bar" role="group" aria-label="Zamazywanie danych">
+              {tool === EditorTool.REDACT && <>
+                <div className="segmented" role="radiogroup" aria-label="Sposób zaznaczania">
+                  <button type="button" role="radio" aria-checked={redactMode === 'rect'} className={`edit-tool ${redactMode === 'rect' ? 'active' : ''}`} onClick={() => setRedactMode('rect')} title="Prostokąt: przeciągnij po tekście"><Square size={12} /> Prostokąt</button>
+                  <button type="button" role="radio" aria-checked={redactMode === 'brush'} className={`edit-tool ${redactMode === 'brush' ? 'active' : ''}`} onClick={() => setRedactMode('brush')} title="Pędzel: maluj odręcznie, np. po podpisie"><Brush size={12} /> Pędzel</button>
+                </div>
+                {redactMode === 'brush' && <select className="tool-size" aria-label="Grubość pędzla" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))}>
+                  {BRUSH_SIZES.map((size) => <option key={size} value={size}>{size} pt</option>)}
+                </select>}
+              </>}
+              <button type="button" className={`edit-tool ${redactPreview ? 'active' : ''}`} aria-pressed={redactPreview} onClick={() => setRedactPreview((value) => !value)} title="Pokaż zamazania tak, jak będą w eksporcie"><Eye size={12} /> Podgląd</button>
+              <button type="button" className="icon-button" disabled={!marksHistoryRef.current.length} onClick={undoMarks} title="Cofnij (Ctrl+Z)" aria-label="Cofnij zamazanie"><Undo2 size={14} /></button>
+              {selectedMark && <button type="button" className="edit-tool" onClick={() => deleteMark(selectedMark)} title="Usuń wybrane zaznaczenie (Delete)"><Trash2 size={12} /> Usuń</button>}
+              <span className="redaction-count" aria-live="polite">{describeMarks(marks)}</span>
+              {marks.length > 0 && <button type="button" className="edit-tool" onClick={() => changeMarks([])} title="Usuń wszystkie zaznaczenia">Usuń wszystkie</button>}
+              <select className="tool-size" aria-label="Jakość eksportu" value={exportDpi} onChange={(event) => setExportDpi(Number(event.target.value))} title="Rozdzielczość stron w eksporcie">
+                {EXPORT_DPI_OPTIONS.map((dpi) => <option key={dpi} value={dpi}>{dpi} DPI</option>)}
+              </select>
+              <button type="button" className="button button-primary redaction-export" disabled={Boolean(busy) || !marks.length} onClick={exportWithRedactions} title="Nowy PDF: strony jako obrazy z zamazaniami, bez tekstu i metadanych (Ctrl+Shift+E)"><FileOutput size={14} /> Eksportuj do udostępnienia</button>
+            </div>}
             {hasForm && !isXfa && <button type="button" className="edit-tool reset-form" onClick={resetForm} title="Przywraca wartości domyślne wszystkich pól"><Eraser size={13} /> Wyczyść formularz</button>}
             {search !== null && <form className="search-bar" onSubmit={(event) => { event.preventDefault(); viewerRef.current?.find(search, { again: true }); }}>
               <input autoFocus aria-label="Szukaj w dokumencie" placeholder="Szukaj w dokumencie" value={search} onChange={(event) => { setSearch(event.target.value); viewerRef.current?.find(event.target.value); }} onKeyDown={(event) => { if (event.key === 'Escape') { setSearch(null); viewerRef.current?.find(''); } }} />
@@ -569,7 +735,17 @@ export default function App() {
               pdfDocument={doc.pdf}
               onPageChange={setPageNumber}
               onScaleChange={setScale}
-              onEditorModeChange={setTool}
+              onEditorModeChange={(mode) => setTool((current) => (current === EditorTool.REDACT && mode === EditorTool.NONE ? current : mode))}
+              redaction={isXfa ? null : {
+                marks,
+                active: tool === EditorTool.REDACT,
+                mode: redactMode,
+                brushSize,
+                preview: redactPreview,
+                selectedId: selectedMark,
+                onAdd: addMark,
+                onSelect: setSelectedMark,
+              }}
               onReady={() => {
                 const restoreScale = docRef.current?.restoreScale;
                 if (restoreScale) viewerRef.current?.setScale(restoreScale);

@@ -1,4 +1,6 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import RedactionLayer from '../redact/RedactionLayer.jsx';
 import { pdfjsAssets, pdfjsLib } from './pdfjs.js';
 import { EventBus, PDFFindController, PDFLinkService, PDFScriptingManager, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import 'pdfjs-dist/web/pdf_viewer.css';
@@ -11,6 +13,8 @@ export const EditorTool = {
   DRAW: AnnotationEditorType.INK,
   HIGHLIGHT: AnnotationEditorType.HIGHLIGHT,
   IMAGE: AnnotationEditorType.STAMP,
+  /** Zamazywanie danych: własna warstwa (src/redact), edytor PDF.js jest wtedy wyłączony. */
+  REDACT: 'redact',
 };
 
 /**
@@ -20,9 +24,12 @@ export const EditorTool = {
  * - formularze XFA są renderowane przez warstwę XFA,
  * - tekst, rysunki, zakreślenia i obrazy dodaje edytor adnotacji PDF.js.
  */
-const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onScaleChange, onEditorModeChange, onReady }, ref) {
+const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onScaleChange, onEditorModeChange, onReady, redaction }, ref) {
   const containerRef = useRef(null);
   const parts = useRef(null);
+  // Warstwy zamazań: numer strony → { element, viewport } (element jest wstawiany do div.page PDF.js).
+  const [redactionHosts, setRedactionHosts] = useState(() => new Map());
+  const hostElements = useRef(new Map());
   const callbacks = useRef({});
   callbacks.current = { onPageChange, onScaleChange, onEditorModeChange, onReady };
 
@@ -58,6 +65,27 @@ const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onS
     eventBus.on('annotationeditormodechanged', ({ mode }) => callbacks.current.onEditorModeChange?.(mode));
     // Gotowość piaskownicy skryptów (data-scripting="ready"): od tej chwili działają obliczenia i walidacja.
     eventBus.on('sandboxcreated', () => containerRef.current?.setAttribute('data-scripting', 'ready'));
+    // PDF.js przy zmianie powiększenia czyści div strony z obcych elementów, dlatego warstwa zamazań
+    // wraca na miejsce przy każdym renderowaniu strony (z aktualnym obrotem).
+    const attachRedactionHost = ({ pageNumber, source }) => {
+      const pageDiv = source?.div;
+      if (!pageDiv) return;
+      let element = hostElements.current.get(pageNumber);
+      if (!element) {
+        element = globalThis.document.createElement('div');
+        element.className = 'redaction-host';
+        hostElements.current.set(pageNumber, element);
+      }
+      if (element.parentNode !== pageDiv) pageDiv.append(element);
+      const viewport = source.viewport.clone({ scale: 1 });
+      setRedactionHosts((current) => {
+        const previous = current.get(pageNumber);
+        if (previous?.element === element && previous.viewport.rotation === viewport.rotation) return current;
+        return new Map(current).set(pageNumber, { element, viewport });
+      });
+    };
+    eventBus.on('pagerender', attachRedactionHost);
+    eventBus.on('pagerendered', attachRedactionHost);
     eventBus.on('pagesinit', () => {
       viewer.currentScaleValue = 'page-width';
       callbacks.current.onReady?.();
@@ -76,6 +104,8 @@ const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onS
     const current = parts.current;
     if (!current) return;
     containerRef.current?.removeAttribute('data-scripting');
+    hostElements.current = new Map();
+    setRedactionHosts(new Map());
     current.viewer.setDocument(pdfDocument || null);
     current.linkService.setDocument(pdfDocument || null, null);
   }, [pdfDocument]);
@@ -98,7 +128,8 @@ const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onS
     setEditorMode(mode) {
       const viewer = parts.current?.viewer;
       if (!viewer?.pdfDocument || viewer.pdfDocument.isPureXfa) return;
-      viewer.annotationEditorMode = { mode };
+      const pdfjsMode = mode === EditorTool.REDACT ? AnnotationEditorType.NONE : mode;
+      if (viewer.annotationEditorMode !== pdfjsMode) viewer.annotationEditorMode = { mode: pdfjsMode };
     },
     setEditorParam(type, value) {
       parts.current?.eventBus.dispatch('switchannotationeditorparams', { source: null, type, value });
@@ -154,9 +185,25 @@ const PdfViewer = forwardRef(function PdfViewer({ pdfDocument, onPageChange, onS
 
   return (
     <div className="pdf-viewer-host">
-      <div ref={containerRef} className="pdf-viewer-container" tabIndex={-1}>
+      <div ref={containerRef} className={`pdf-viewer-container${redaction?.active ? ' redacting' : ''}`} tabIndex={-1}>
         <div className="pdfViewer" />
       </div>
+      {redaction && [...redactionHosts].map(([pageNumber, { element, viewport }]) => createPortal(
+        <RedactionLayer
+          pageNumber={pageNumber}
+          viewport={viewport}
+          marks={redaction.marks.filter((mark) => mark.page === pageNumber)}
+          active={redaction.active}
+          mode={redaction.mode}
+          brushSize={redaction.brushSize}
+          preview={redaction.preview}
+          selectedId={redaction.selectedId}
+          onAdd={redaction.onAdd}
+          onSelect={redaction.onSelect}
+        />,
+        element,
+        `redaction-${pageNumber}`,
+      ))}
     </div>
   );
 });

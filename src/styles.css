@@ -85,7 +85,7 @@ button { cursor: pointer; }
 .sidebar-tip { display: flex; gap: 7px; padding: 11px 14px; border-top: 1px solid var(--border); color: var(--muted); font-size: 9px; line-height: 1.5; }
 .sidebar-tip svg { flex: 0 0 auto; color: #7773e9; }
 .workspace { position: relative; min-width: 0; flex: 1; display: flex; flex-direction: column; background: var(--workspace); }
-.workspace-bar { height: 42px; flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 10px; }
+.workspace-bar { min-height: 42px; flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 14px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 10px; }
 .workspace-bar .icon-button { width: 27px; height: 27px; }
 .workspace-separator { height: 16px; margin: 0 2px; }
 .edit-tool { height: 27px; padding: 0 9px; border: 1px solid var(--border); border-radius: 5px; color: var(--text); background: var(--surface); font-size: 10px; }
@@ -163,7 +163,7 @@ button { cursor: pointer; }
 }
 
 /* Widok PDF.js: kontener musi mieć position:absolute i własne przewijanie. */
-.pdf-viewer-host { position: absolute; inset: 0; }
+.pdf-viewer-host { position: absolute; inset: 0; isolation: isolate; }
 .pdf-viewer-container { position: absolute; inset: 0; overflow: auto; outline: none; padding: 12px 0 24px; }
 .pdf-viewer-container .pdfViewer .page { margin: 10px auto; border: 0; box-shadow: 0 3px 16px #20263620; }
 .dark .pdf-viewer-container .pdfViewer .page { box-shadow: 0 3px 16px #000a; }
@@ -242,3 +242,24 @@ button { cursor: pointer; }
 .confirm-dialog { width: min(440px, 100%); }
 .dark .password-dialog-icon.danger { background: #3a2229; }
 .confirm-dialog h2 { font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; padding-right: 18px; }
+
+/* Zamazywanie danych (src/redact). Warstwa leży nad tekstem i formularzem strony; .pdf-viewer-host (isolation)
+   trzyma jej z-index w obrębie dokumentu, więc okna dialogowe, komunikaty i wskaźnik postępu są nad nią. */
+.redaction-host { position: absolute; inset: 0; z-index: 30; pointer-events: none; }
+.redaction-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; touch-action: none; }
+.redaction-layer.active { pointer-events: auto; cursor: crosshair; }
+.redaction-mark { fill: #11131acc; stroke: #e5484d; stroke-width: 1; vector-effect: non-scaling-stroke; }
+polyline.redaction-mark { fill: none; stroke: #11131acc; stroke-linecap: round; stroke-linejoin: round; vector-effect: none; }
+.redaction-layer.active .redaction-mark:not(.draft) { cursor: pointer; }
+.redaction-mark.selected { stroke: #5b57e9; stroke-width: 2.5; stroke-dasharray: 5 3; }
+polyline.redaction-mark.selected { stroke: #2b2790cc; stroke-dasharray: none; }
+.redaction-mark.draft { fill: #11131a99; stroke: #e5484d; stroke-dasharray: 4 3; }
+polyline.redaction-mark.draft { fill: none; stroke: #11131a99; stroke-dasharray: none; }
+.redaction-layer.preview .redaction-mark { fill: #000; stroke: none; }
+.redaction-layer.preview polyline.redaction-mark { fill: none; stroke: #000; }
+.pdf-viewer-container.redacting .textLayer { pointer-events: none; }
+.redaction-bar { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
+.redaction-bar .edit-tool { display: inline-flex; align-items: center; gap: 4px; }
+.redaction-bar .segmented { display: flex; gap: 2px; }
+.redaction-count { white-space: nowrap; color: var(--muted); }
+.redaction-export { height: 28px; padding: 0 10px; font-size: 11px; }

@@ -140,7 +140,37 @@ export async function buildPlain(pages = 2, title = 'Inny dokument') {
   return doc.save();
 }
 
+/**
+ * Dokument z danymi wrażliwymi do testów zamazywania: PESEL w treści strony, numer konta wpisany w pole
+ * formularza i dane w metadanych. Współrzędne (punkty PDF) są eksportowane, żeby test trafił w dane.
+ */
+export const SENSITIVE = {
+  pesel: '85010112345',
+  account: 'PL61109010140000071219812874',
+  name: 'Jan Kowalski',
+  peselRect: [40, 700, 260, 722],
+  accountRect: [160, 640, 470, 666],
+  nameRect: [40, 760, 260, 782],
+};
+
+export async function buildSensitive() {
+  const doc = await PDFDocument.create();
+  doc.setTitle(`Dane: ${SENSITIVE.name}`);
+  doc.setAuthor(SENSITIVE.name);
+  doc.setSubject(`PESEL ${SENSITIVE.pesel}`);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([595, 842]);
+  page.drawText(`Imie i nazwisko: ${SENSITIVE.name}`, { x: 44, y: 766, size: 12, font });
+  page.drawText(`PESEL: ${SENSITIVE.pesel}`, { x: 44, y: 706, size: 12, font });
+  page.drawText('Konto', { x: 44, y: 650, size: 12, font });
+  const konto = doc.getForm().createTextField('konto');
+  konto.addToPage(page, { x: 164, y: 644, width: 300, height: 20 });
+  doc.addPage([595, 842]).drawText('Strona 2 bez danych wrazliwych', { x: 44, y: 780, size: 12, font });
+  return doc.save();
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await fs.writeFile(path.join(here, 'dane-wrazliwe.pdf'), await buildSensitive());
   await fs.writeFile(path.join(here, 'formularz-interaktywny.pdf'), await buildInteractiveForm());
   await fs.writeFile(path.join(here, 'zwykly.pdf'), await buildPlain());
   await fs.writeFile(path.join(here, 'formularz-kratki.pdf'), await buildCombForm());
